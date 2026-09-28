@@ -1,0 +1,10 @@
+# PRISM runtime dependencies (self-contained; never imports Ground_SAM).
+numpy>=1.21
+opencv-python>=4.5
+scipy>=1.7
+PyYAML>=5.4
+# scikit-image supplies morphology.skeletonize, the primary skeleton backend
+# in utils/planner.py. The golden baseline (00c1387) was produced with it, so
+# it is a required dependency, not optional: without it the planner falls back
+# to cv2.ximgproc.thinning and the skeleton (hence every route) changes.
+scikit-image>=0.19

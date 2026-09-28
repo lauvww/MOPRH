@@ -1,0 +1,11 @@
+# E01 — skeleton only: the pre-PRISM lower bound. Candidate generation is off,
+# so every target is planned by the skeleton traversal alone. Compared against
+# E00 this isolates exactly what the multi-candidate layer buys.
+extends: base.yaml
+title: Skeleton-only baseline (candidates disabled)
+hypothesis: >
+  Without candidate generation the compact stains collapse to one action point
+  and coverage drops; this is the control PRISM must beat.
+parent: E00
+settings:
+  candidates_enabled: false

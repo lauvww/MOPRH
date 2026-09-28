@@ -1,0 +1,15 @@
+# PRISM — bytecode / caches
+__pycache__/
+*.pyc
+*.pyo
+
+# Heavy, read-only input copies (reproduced from upstream via config.dataset.source)
+data/
+
+# Run outputs and logs (research artifacts kept locally, not in git history)
+results/
+logs/
+
+# Editor / OS noise
+.DS_Store
+*.swp

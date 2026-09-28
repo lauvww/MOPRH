@@ -1,0 +1,190 @@
+{
+  "mask_rel": "test/050-20260604.png",
+  "mask_sum": 6397601,
+  "instance_count": 1,
+  "instances": [
+    {
+      "index": 0,
+      "instance_id": 0,
+      "phrase": "dirty_region",
+      "target_label": "dirty_region",
+      "accepted": true,
+      "reject_reason": "",
+      "area_pixels": 6397241,
+      "bbox_from_mask_xyxy": [
+        102,
+        441,
+        2684,
+        4024
+      ],
+      "mask_component_count": 1,
+      "action_points_xy": [
+        [
+          1484,
+          2364
+        ]
+      ],
+      "action_point_source": "mask_tool_coverage_routes",
+      "action_point_status": "tool_coverage_routes",
+      "action_point_coverage_status": "actionable_target_residual_remains",
+      "action_point_count": 1,
+      "action_point_route_component_count": 1,
+      "action_point_route_source_area_pixels": 6397241,
+      "action_point_route_group_area_pixels": 6397241,
+      "action_point_route_cluster_gap_px": 120.0,
+      "action_target_core_radius_px": 7.978846,
+      "action_target_split_from_thin_bridge": false,
+      "action_target_source_core_count": 1,
+      "action_point_route_length_px": 0.0,
+      "action_point_waypoint_polyline_length_px": 0.0,
+      "action_point_execution_length_px": 79867.899977,
+      "action_point_return_traversal_count": 0,
+      "action_point_requires_return_traversal": false,
+      "action_point_motion_primitive_count": 0,
+      "action_point_motion_primitives": [],
+      "trajectory_primitive_type": "area_sweep",
+      "trajectory_pattern": "area_sweep",
+      "cleaning_primitive": {
+        "primitive_type": "area_sweep",
+        "pattern": "spiral",
+        "execution_mode": "continuous",
+        "center": [
+          1446.551564,
+          2363.933576
+        ],
+        "start_radius": 37.5,
+        "arm_spacing": 120.0,
+        "turns": 16.057588,
+        "sample_step_px": 60.0,
+        "tool_radius": 75.0,
+        "frame": "image_pixels",
+        "origin_xy": [
+          102,
+          441
+        ]
+      },
+      "action_point_planned_path_length_px": 79867.899977,
+      "trajectory_candidates": [
+        {
+          "candidate_type": "branch_sweep",
+          "pattern": "skeleton_traversal",
+          "coverage_pixels": 1583647,
+          "coverage_ratio": 0.247552,
+          "length": 26637.673636,
+          "action_count": 121,
+          "reposition_count": 0,
+          "selected": false,
+          "new_coverage_pixels": 1583647,
+          "cost": 1.141235,
+          "term_coverage_loss": 0.752448,
+          "term_path_length": 0.62459,
+          "term_action_complexity": 1.0,
+          "term_overlap_penalty": 0.0047,
+          "feasible": false
+        },
+        {
+          "candidate_type": "contour_follow",
+          "pattern": "contour_following",
+          "coverage_pixels": 1931672,
+          "coverage_ratio": 0.301954,
+          "length": 32478.387136,
+          "action_count": 1,
+          "reposition_count": 0,
+          "selected": false,
+          "new_coverage_pixels": 1931672,
+          "cost": 1.026397,
+          "term_coverage_loss": 0.698046,
+          "term_path_length": 0.76154,
+          "term_action_complexity": 0.027027,
+          "term_overlap_penalty": 0.314946,
+          "feasible": false
+        },
+        {
+          "candidate_type": "area_sweep",
+          "pattern": "lawnmower",
+          "coverage_pixels": 5678910,
+          "coverage_ratio": 0.887712,
+          "length": 52054.390195,
+          "action_count": 1,
+          "reposition_count": 0,
+          "selected": false,
+          "new_coverage_pixels": 5678910,
+          "cost": 0.485446,
+          "term_coverage_loss": 0.112288,
+          "term_path_length": 1.220551,
+          "term_action_complexity": 0.027027,
+          "term_overlap_penalty": 0.005292,
+          "feasible": false
+        },
+        {
+          "candidate_type": "area_sweep",
+          "pattern": "spiral",
+          "coverage_pixels": 6108270,
+          "coverage_ratio": 0.954829,
+          "length": 79867.899977,
+          "action_count": 1,
+          "reposition_count": 0,
+          "selected": true,
+          "new_coverage_pixels": 6108270,
+          "cost": 0.627725,
+          "term_coverage_loss": 0.045171,
+          "term_path_length": 1.872711,
+          "term_action_complexity": 0.027027,
+          "term_overlap_penalty": 0.051118,
+          "feasible": true
+        }
+      ],
+      "action_point_route_spacing_px": 120.0,
+      "action_point_route_support_area_pixels": 1,
+      "action_point_route_support_component_count": 1,
+      "action_point_route_virtual_bridge_pixels": 0,
+      "action_segments": [
+        {
+          "action_points_xy": [
+            [
+              1484,
+              2364
+            ]
+          ],
+          "point_count": 1,
+          "orientation": "primitive_governed",
+          "continuous_motion": false,
+          "segment_path_escapes_mask": false,
+          "primitive_governed": true,
+          "route_length_px": 0.0,
+          "execution_length_px": 0.0,
+          "motion_primitive_count": 0,
+          "cleaning_primitive": {
+            "primitive_type": "area_sweep",
+            "pattern": "spiral",
+            "execution_mode": "continuous",
+            "center": [
+              1446.551564,
+              2363.933576
+            ],
+            "start_radius": 37.5,
+            "arm_spacing": 120.0,
+            "turns": 16.057588,
+            "sample_step_px": 60.0,
+            "tool_radius": 75.0,
+            "frame": "image_pixels",
+            "origin_xy": [
+              102,
+              441
+            ]
+          },
+          "new_covered_target_area_pixels": 6108270,
+          "cumulative_covered_target_area_pixels": 6108270,
+          "cumulative_target_coverage_ratio": 0.954829
+        }
+      ],
+      "action_point_route_segment_count": 1,
+      "action_point_route_target_area_pixels": 6397241,
+      "action_point_route_uncovered_target_area_pixels": 288971,
+      "action_point_route_uncovered_actionable_area_pixels": 288820,
+      "action_point_route_covered_target_area_pixels": 6108270,
+      "action_point_route_target_coverage_ratio": 0.954829,
+      "action_point_ordered": true
+    }
+  ]
+}

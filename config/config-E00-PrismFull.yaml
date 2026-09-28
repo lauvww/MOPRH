@@ -1,0 +1,11 @@
+# E00 — PRISM full: multi-candidate trajectory optimization with all candidate
+# families enabled. This is the method configuration; the archived 64B run was
+# produced with exactly these settings.
+extends: base.yaml
+title: PRISM full multi-candidate optimization
+hypothesis: >
+  Offering every target the same candidate set (skeleton / contour / area
+  sweeps) and selecting under a coverage-guarded normalized cost recovers
+  compact-stain coverage without adding waypoints.
+parent: null
+settings: {}

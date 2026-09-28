@@ -1,0 +1,110 @@
+"""Golden-baseline contract test for the PRISM planner extraction.
+
+Ground truth was captured on Ground_SAM commit ``00c1387`` by calling
+``_mask_geometry(mask, action_point_settings=settings)`` on 12 representative
+masks and storing the resulting ``instances`` geometry (with the ndarray route
+fields removed and floats rounded to 6 places). This test reruns the migrated
+``PRISM.utils.export._mask_geometry`` on the same masks with the same settings
+and asserts the cleaned instances are field-for-field identical to the fixtures.
+
+Any drift here means the migration changed algorithm behaviour, so the fixtures
+and the comparison are deliberately strict: no rounding slack beyond the 6-place
+capture, no field is skipped.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from PRISM.utils.export import _mask_geometry
+from PRISM.utils.settings import resolve_action_point_settings
+
+_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "golden_00c1387"
+_MASK_ROOT = Path(__file__).resolve().parents[1] / "data" / "mask_64B"
+
+# The exact config the fixtures were generated with. Every candidate and
+# consolidation field is left at the dataclass default, matching capture time.
+_SETTINGS_CONFIG = {
+    "action_points": {
+        "mode": "hardware_aware",
+        "hardware_profile": "PROVISIONAL_SIMULATION_30MM_0P20MM_PER_PX",
+        "tool_effective_coverage_diameter_mm": 30.0,
+        "deployment_mm_per_px": 0.2,
+        "route_overlap_ratio": 0.2,
+        "min_actionable_dirt_area_mm2": 8.0,
+        "route_processing_max_size": 1024,
+    }
+}
+
+# ndarray route fields intentionally dropped from the captured geometry.
+_DROPPED_NDARRAY_KEYS = {
+    "route_mask",
+    "path_mask",
+    "route_support_mask",
+    "covered_mask",
+}
+
+
+def _clean(value):
+    """Match the fixture capture: drop ndarray route fields, round floats to 6.
+
+    numpy scalars are converted to native Python, tuples to lists, and dict
+    keys are coerced to ``str`` so the structure round-trips through JSON the
+    same way the stored fixtures did.
+    """
+
+    if isinstance(value, dict):
+        return {
+            str(key): _clean(item)
+            for key, item in value.items()
+            if key not in _DROPPED_NDARRAY_KEYS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_clean(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return _clean(value.tolist())
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (int,)):
+        return value
+    if isinstance(value, (float, np.floating)):
+        return round(float(value), 6)
+    return value
+
+
+def _load_mask(mask_rel: str) -> np.ndarray:
+    return np.array(Image.open(_MASK_ROOT / mask_rel)) > 0
+
+
+def _picks():
+    index = json.loads((_FIXTURE_DIR / "INDEX.json").read_text(encoding="utf-8"))
+    return index["picks"]
+
+
+@pytest.mark.parametrize("pick", _picks(), ids=lambda p: p["fixture"])
+def test_golden_instances_match(pick):
+    fixture = json.loads(
+        (_FIXTURE_DIR / pick["fixture"]).read_text(encoding="utf-8")
+    )
+    settings = resolve_action_point_settings(_SETTINGS_CONFIG)
+    mask = _load_mask(pick["mask_rel"])
+
+    geometry = _mask_geometry(mask, action_point_settings=settings)
+
+    # Sanity anchors from the INDEX before the deep comparison.
+    assert int(mask.sum()) == int(fixture["mask_sum"])
+    assert int(geometry["instance_count"]) == int(fixture["instance_count"])
+
+    produced = _clean(geometry["instances"])
+    # The fixtures are JSON, so round-trip the expected side too; this keeps
+    # tuple/list and int/float representations aligned with the produced side.
+    expected = json.loads(json.dumps(fixture["instances"]))
+
+    assert produced == expected
