@@ -16,8 +16,8 @@ execution**.
 
 ## Self-contained
 
-PRISM never imports Ground_SAM. It depends only on numpy / opencv-python /
-scipy / scikit-image / PyYAML. It receives an already-intersected final mask and
+PRISM never imports Ground_SAM. It depends only on numpy /
+opencv-contrib-python / scikit-image / PyYAML / Pillow. It receives an already-intersected final mask and
 returns geometry in memory; it does not read upstream state or write the
 production JSON.
 

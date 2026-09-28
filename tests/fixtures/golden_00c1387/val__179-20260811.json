@@ -1,7 +1,13 @@
 {
-  "mask_rel": "val/179-20260811.png",
-  "mask_sum": 1223785,
+  "area_pixels": 1223785,
   "instance_count": 7,
+  "bbox_from_mask_xyxy": [
+    117,
+    580,
+    2666,
+    3294
+  ],
+  "mask_component_count": 12,
   "instances": [
     {
       "index": 0,
@@ -2125,5 +2131,472 @@
       "action_point_route_target_coverage_ratio": 1.0,
       "action_point_ordered": true
     }
-  ]
+  ],
+  "action_route_count": 7,
+  "action_route_filtered_component_count": 5,
+  "action_points_xy": [
+    [
+      1305,
+      2724
+    ],
+    [
+      1411,
+      2757
+    ],
+    [
+      1498,
+      2834
+    ],
+    [
+      1599,
+      2854
+    ],
+    [
+      1690,
+      2789
+    ],
+    [
+      1763,
+      2712
+    ],
+    [
+      1835,
+      2623
+    ],
+    [
+      1932,
+      2569
+    ],
+    [
+      2008,
+      2493
+    ],
+    [
+      2016,
+      2387
+    ],
+    [
+      2011,
+      2270
+    ],
+    [
+      1927,
+      2186
+    ],
+    [
+      1829,
+      2135
+    ],
+    [
+      1717,
+      2133
+    ],
+    [
+      1650,
+      2133
+    ],
+    [
+      1768,
+      2133
+    ],
+    [
+      1877,
+      2147
+    ],
+    [
+      1964,
+      2223
+    ],
+    [
+      2031,
+      2232
+    ],
+    [
+      2061,
+      2125
+    ],
+    [
+      2064,
+      2007
+    ],
+    [
+      2116,
+      1923
+    ],
+    [
+      2228,
+      1905
+    ],
+    [
+      2340,
+      1897
+    ],
+    [
+      2457,
+      1899
+    ],
+    [
+      2569,
+      1915
+    ],
+    [
+      2619,
+      1992
+    ],
+    [
+      2576,
+      2009
+    ],
+    [
+      2563,
+      2008
+    ],
+    [
+      2437,
+      2358
+    ],
+    [
+      2444,
+      2396
+    ],
+    [
+      2355,
+      2444
+    ],
+    [
+      2236,
+      2517
+    ],
+    [
+      2243,
+      2568
+    ],
+    [
+      2323,
+      2654
+    ],
+    [
+      2270,
+      2598
+    ],
+    [
+      2184,
+      2524
+    ],
+    [
+      2074,
+      2503
+    ],
+    [
+      1983,
+      2510
+    ],
+    [
+      1895,
+      2584
+    ],
+    [
+      1806,
+      2658
+    ],
+    [
+      1720,
+      2644
+    ],
+    [
+      1603,
+      2555
+    ],
+    [
+      1568,
+      2469
+    ],
+    [
+      1570,
+      2361
+    ],
+    [
+      1593,
+      2251
+    ],
+    [
+      1619,
+      2143
+    ],
+    [
+      1614,
+      2240
+    ],
+    [
+      1631,
+      2346
+    ],
+    [
+      1692,
+      2458
+    ],
+    [
+      1716,
+      2567
+    ],
+    [
+      1739,
+      2676
+    ],
+    [
+      1788,
+      2775
+    ],
+    [
+      1872,
+      2859
+    ],
+    [
+      1956,
+      2944
+    ],
+    [
+      2055,
+      2992
+    ],
+    [
+      2076,
+      2996
+    ],
+    [
+      1967,
+      3020
+    ],
+    [
+      1857,
+      3043
+    ],
+    [
+      1748,
+      3066
+    ],
+    [
+      1673,
+      3018
+    ],
+    [
+      1622,
+      2920
+    ],
+    [
+      1611,
+      2909
+    ],
+    [
+      1666,
+      3006
+    ],
+    [
+      1709,
+      3107
+    ],
+    [
+      1678,
+      3152
+    ],
+    [
+      1596,
+      3067
+    ],
+    [
+      1511,
+      2983
+    ],
+    [
+      1547,
+      2899
+    ],
+    [
+      1514,
+      2931
+    ],
+    [
+      1430,
+      3015
+    ],
+    [
+      1346,
+      3099
+    ],
+    [
+      1373,
+      3006
+    ],
+    [
+      1403,
+      2899
+    ],
+    [
+      1433,
+      2793
+    ],
+    [
+      1464,
+      2687
+    ],
+    [
+      1494,
+      2580
+    ],
+    [
+      1526,
+      2474
+    ],
+    [
+      1556,
+      2368
+    ],
+    [
+      1586,
+      2257
+    ],
+    [
+      1617,
+      2148
+    ],
+    [
+      1556,
+      2067
+    ],
+    [
+      1500,
+      1971
+    ],
+    [
+      1493,
+      1857
+    ],
+    [
+      1546,
+      1760
+    ],
+    [
+      1629,
+      1690
+    ],
+    [
+      1739,
+      1667
+    ],
+    [
+      1854,
+      1666
+    ],
+    [
+      1971,
+      1664
+    ],
+    [
+      2051,
+      1715
+    ],
+    [
+      2057,
+      1831
+    ],
+    [
+      2072,
+      1942
+    ],
+    [
+      2062,
+      1827
+    ],
+    [
+      2052,
+      1713
+    ],
+    [
+      2075,
+      1605
+    ],
+    [
+      2066,
+      1492
+    ],
+    [
+      232,
+      2629
+    ],
+    [
+      282,
+      580
+    ],
+    [
+      2023,
+      1165
+    ],
+    [
+      2347,
+      2336
+    ],
+    [
+      1646,
+      2612
+    ],
+    [
+      1172,
+      2808
+    ]
+  ],
+  "action_point_source": "mask_tool_coverage_routes",
+  "action_point_config": {
+    "algorithm": "mask_tool_coverage_routes",
+    "mode": "hardware_aware",
+    "hardware_profile": "PROVISIONAL_SIMULATION_30MM_0P20MM_PER_PX",
+    "tool_effective_coverage_diameter_mm": 30.0,
+    "deployment_mm_per_px": 0.2,
+    "route_overlap_ratio": 0.2,
+    "effective_coverage_diameter_px": 150.0,
+    "route_spacing_px": 120.0,
+    "route_cluster_gap_px": 120.0,
+    "action_target_decomposition": "tool_scaled_core_without_thin_bridges",
+    "action_target_core_radius_px": 7.978846,
+    "min_actionable_dirt_area_mm2": 8.0,
+    "route_min_component_pixels": 200,
+    "route_processing_max_size": 1024,
+    "trajectory_consolidation": "tool_footprint_safe_merge",
+    "trajectory_merge_distance_radius_ratio": 2.0,
+    "trajectory_merge_max_angle_degrees": 30.0,
+    "trajectory_connection_cost_threshold": 0.75,
+    "trajectory_merge_violation_weight": 8.0,
+    "route_point_budget": "tool_coverage_only_no_fixed_cap",
+    "route_planner": "tool_scale_branch_centerline_coverage_gated",
+    "route_topology_cleanup": "subfootprint_holes_filled_closed_at_tool_radius",
+    "route_order": "ordered_within_each_action_segment",
+    "route_scale": "calibrated_deployment_pixels",
+    "trajectory_representation": "motion_primitive_program_v1",
+    "trajectory_route_length_semantics": "exported_waypoint_sequence_polyline",
+    "trajectory_candidate_optimization": "multi_candidate_cost",
+    "trajectory_candidate_types": "branch_sweep,contour_follow,area_sweep",
+    "candidate_cost_coverage_loss_weight": 1.0,
+    "candidate_cost_path_length_weight": 0.3,
+    "candidate_cost_action_complexity_weight": 0.2,
+    "candidate_cost_overlap_penalty_weight": 0.3,
+    "candidate_coverage_sacrifice_tolerance": 0.001
+  },
+  "action_point_route_count": 7,
+  "action_point_status_counts": {
+    "tool_coverage_routes": 7
+  },
+  "action_point_coverage_status_counts": {
+    "actionable_target_residual_remains": 1,
+    "target_covered_to_actionable_residual_limit": 6
+  },
+  "action_point_route_support_area_pixels": 8595,
+  "action_point_route_support_component_count": 7,
+  "action_point_route_virtual_bridge_pixels": 800,
+  "action_point_route_segment_count": 8,
+  "action_point_route_target_area_pixels": 1222577,
+  "action_point_route_uncovered_target_area_pixels": 355518,
+  "action_point_route_uncovered_actionable_area_pixels": 355014,
+  "action_point_route_covered_target_area_pixels": 867059,
+  "action_point_route_target_coverage_ratio": 0.709206,
+  "mask_sum": 1223785,
+  "mask_rel": "val/179-20260811.png"
 }

@@ -16,7 +16,7 @@ PRISM 是一个**自包含**的清洁机器人轨迹规划算法仓库，是硕�
 
 ## 硬约束（不可违反）
 
-1. **PRISM 绝不 import 或引用 Ground_SAM 任何代码或运行时数据。** 只允许依赖 `numpy / opencv-python / scipy / scikit-image / PyYAML`（见 `requirements.txt`）。校验：在 `sys.path` 不含 Ground_SAM 仓根时 `import PRISM.utils.export` 必须成功。
+1. **PRISM 绝不 import 或引用 Ground_SAM 任何代码或运行时数据。** 只允许依赖 `numpy / opencv-contrib-python / scikit-image / PyYAML / Pillow`（见 `requirements.txt`；scikit-image 是骨架后端必需项）。校验：在 `sys.path` 不含 Ground_SAM 仓根时 `import PRISM.utils.export` 必须成功。
 2. **算法包 `utils/` 内部一律相对 import**（`from .workspace import ...`），对外命名空间是 `PRISM.utils`。
 3. PRISM **不做**：检测/分割模型、训练、mask 评估口径、`draft ∩ allowed_region` 相交、3D/深度/标定转换、真实机械臂接入。这些属于 Ground_SAM 或上层任务规划。
 4. PRISM 收到的 mask 已经是上游相交后的最终 mask；PRISM 从不知道原始 draft、allowed_region 路由原因等上游信息。
@@ -55,7 +55,7 @@ docs/            方法章素材、口径说明（论文正文留 Ground_SAM/doc
 
 ```
 settings → workspace → skeleton → candidates/consolidation → selection → planner → export
-primitives 被 candidates/planner/export 共用；contracts 只被 export 调
+primitives 被 candidates/selection/planner 共用（export 不 import primitives，只读 route dict）；weights（成本权重值类型）是叶子模块，被 settings/selection 共同 import；contracts 只被 export 调
 ```
 
 | 模块 | 职责 |
@@ -79,6 +79,12 @@ primitives 被 candidates/planner/export 共用；contracts 只被 export 调
 ## 与 Ground_SAM 的接口
 
 Ground_SAM 做完 `draft ∩ allowed_region` 得到最终 mask → 调 `PRISM.utils.export`（返回内存 dict：instances/bbox/action_points/原语/审计）→ Ground_SAM 把 dict 填进自己的生产 VLA JSON、补上游审计字段、落盘。PRISM 只交几何、不碰磁盘、不知道上游。
+
+## 产物口径定义（reader 必读）
+
+- `per_image.csv` 的 `coverage` = runner 用 `planned_sweep_segments` **独立复算**的「工具足迹 ∩ 脏污」并集比例。它与 planner 内部自报的 `route_covered_target_area_pixels` **不是同一个数**：物理足迹会扫到邻近目标，复算值 ≥ 自报值。两个口径回答不同问题，不可直接互比；A/B 两侧用同一复算口径，差值表内部一致。
+- `route_internal_breaks` = 每条 route 的导出运动被切成几段后少 1 的总和，即「同一 route 内连续运动被打断的次数」，**不是**目标之间的工具抬起移动次数。
+- `execution_length_px` 累加 `planned_path_length_px`（选中轨迹的完整执行行程：清扫 + 返程 + 段间转移）。
 
 ## 评估口径
 

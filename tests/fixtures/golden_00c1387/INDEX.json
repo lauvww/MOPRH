@@ -2,6 +2,7 @@
   "source_commit": "00c1387",
   "source_run": "64-series/64B-SinkFullChainValTest/runs/20260920-223958",
   "settings_source": "source_config.yaml",
+  "note": "Full top-level geometry from Ground_SAM _mask_geometry; instance-level ndarray fields (route_mask/path_mask/route_support_mask/covered_mask) removed, floats rounded to 6 decimals.",
   "picks": [
     {
       "mask_rel": "test/191-20260825.png",

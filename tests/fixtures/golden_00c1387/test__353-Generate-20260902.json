@@ -1,7 +1,13 @@
 {
-  "mask_rel": "test/353-Generate-20260902.png",
-  "mask_sum": 51188,
+  "area_pixels": 51188,
   "instance_count": 27,
+  "bbox_from_mask_xyxy": [
+    0,
+    19,
+    1067,
+    1151
+  ],
+  "mask_component_count": 24,
   "instances": [
     {
       "index": 0,
@@ -3808,5 +3814,183 @@
       "action_point_route_target_coverage_ratio": 1.0,
       "action_point_ordered": true
     }
-  ]
+  ],
+  "action_route_count": 27,
+  "action_route_filtered_component_count": 0,
+  "action_points_xy": [
+    [
+      623,
+      19
+    ],
+    [
+      9,
+      598
+    ],
+    [
+      1047,
+      310
+    ],
+    [
+      982,
+      244
+    ],
+    [
+      920,
+      172
+    ],
+    [
+      97,
+      212
+    ],
+    [
+      165,
+      141
+    ],
+    [
+      356,
+      947
+    ],
+    [
+      334,
+      69
+    ],
+    [
+      249,
+      106
+    ],
+    [
+      514,
+      403
+    ],
+    [
+      508,
+      948
+    ],
+    [
+      358,
+      788
+    ],
+    [
+      686,
+      1121
+    ],
+    [
+      676,
+      384
+    ],
+    [
+      543,
+      1136
+    ],
+    [
+      821,
+      964
+    ],
+    [
+      338,
+      471
+    ],
+    [
+      769,
+      816
+    ],
+    [
+      668,
+      954
+    ],
+    [
+      446,
+      541
+    ],
+    [
+      48,
+      268
+    ],
+    [
+      390,
+      1080
+    ],
+    [
+      906,
+      883
+    ],
+    [
+      836,
+      665
+    ],
+    [
+      617,
+      802
+    ],
+    [
+      485,
+      844
+    ],
+    [
+      642,
+      665
+    ],
+    [
+      351,
+      626
+    ],
+    [
+      657,
+      547
+    ]
+  ],
+  "action_point_source": "mask_tool_coverage_routes",
+  "action_point_config": {
+    "algorithm": "mask_tool_coverage_routes",
+    "mode": "hardware_aware",
+    "hardware_profile": "PROVISIONAL_SIMULATION_30MM_0P20MM_PER_PX",
+    "tool_effective_coverage_diameter_mm": 30.0,
+    "deployment_mm_per_px": 0.2,
+    "route_overlap_ratio": 0.2,
+    "effective_coverage_diameter_px": 150.0,
+    "route_spacing_px": 120.0,
+    "route_cluster_gap_px": 120.0,
+    "action_target_decomposition": "tool_scaled_core_without_thin_bridges",
+    "action_target_core_radius_px": 7.978846,
+    "min_actionable_dirt_area_mm2": 8.0,
+    "route_min_component_pixels": 200,
+    "route_processing_max_size": 1024,
+    "trajectory_consolidation": "tool_footprint_safe_merge",
+    "trajectory_merge_distance_radius_ratio": 2.0,
+    "trajectory_merge_max_angle_degrees": 30.0,
+    "trajectory_connection_cost_threshold": 0.75,
+    "trajectory_merge_violation_weight": 8.0,
+    "route_point_budget": "tool_coverage_only_no_fixed_cap",
+    "route_planner": "tool_scale_branch_centerline_coverage_gated",
+    "route_topology_cleanup": "subfootprint_holes_filled_closed_at_tool_radius",
+    "route_order": "ordered_within_each_action_segment",
+    "route_scale": "calibrated_deployment_pixels",
+    "trajectory_representation": "motion_primitive_program_v1",
+    "trajectory_route_length_semantics": "exported_waypoint_sequence_polyline",
+    "trajectory_candidate_optimization": "multi_candidate_cost",
+    "trajectory_candidate_types": "branch_sweep,contour_follow,area_sweep",
+    "candidate_cost_coverage_loss_weight": 1.0,
+    "candidate_cost_path_length_weight": 0.3,
+    "candidate_cost_action_complexity_weight": 0.2,
+    "candidate_cost_overlap_penalty_weight": 0.3,
+    "candidate_coverage_sacrifice_tolerance": 0.001
+  },
+  "action_point_route_count": 27,
+  "action_point_status_counts": {
+    "tool_coverage_routes": 27
+  },
+  "action_point_coverage_status_counts": {
+    "target_covered_to_actionable_residual_limit": 27
+  },
+  "action_point_route_support_area_pixels": 236,
+  "action_point_route_support_component_count": 27,
+  "action_point_route_virtual_bridge_pixels": 0,
+  "action_point_route_segment_count": 27,
+  "action_point_route_target_area_pixels": 50198,
+  "action_point_route_uncovered_target_area_pixels": 0,
+  "action_point_route_uncovered_actionable_area_pixels": 0,
+  "action_point_route_covered_target_area_pixels": 50198,
+  "action_point_route_target_coverage_ratio": 1.0,
+  "mask_sum": 51188,
+  "mask_rel": "test/353-Generate-20260902.png"
 }

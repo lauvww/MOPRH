@@ -1,10 +1,17 @@
 # PRISM runtime dependencies (self-contained; never imports Ground_SAM).
+# This list is exactly what the code imports directly:
+#   numpy      utils/* (all modules)
+#   opencv     utils/* (morphology, contours, skeleton thinning fallback)
+#   scikit-image utils/planner.py: morphology.skeletonize, the primary
+#              skeleton backend. It is REQUIRED, not optional: without it the
+#              planner falls back to cv2.ximgproc.thinning and the skeleton
+#              (hence every route) changes.
+#   Pillow     runtime/runner.py, tests (mask loading)
+#   PyYAML     runtime/config_loader.py (experiment configs)
+# opencv-contrib-python (not opencv-python) because the documented thinning
+# fallback lives in cv2.ximgproc, which the contrib build provides.
 numpy>=1.21
-opencv-python>=4.5
-scipy>=1.7
-PyYAML>=5.4
-# scikit-image supplies morphology.skeletonize, the primary skeleton backend
-# in utils/planner.py. The golden baseline (00c1387) was produced with it, so
-# it is a required dependency, not optional: without it the planner falls back
-# to cv2.ximgproc.thinning and the skeleton (hence every route) changes.
+opencv-contrib-python>=4.5
 scikit-image>=0.19
+Pillow>=9.1
+PyYAML>=5.4

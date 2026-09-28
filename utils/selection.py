@@ -9,7 +9,6 @@ deterministic tie-break. Selection is by cost only, never by a stain-shape rule.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -24,20 +23,20 @@ from .primitives import (
     SKELETON_TRAVERSAL,
     SPIRAL,
 )
+from .weights import CandidateCostWeights
+
+# Re-exported for callers that historically imported the weight type from the
+# selection module; the definition now lives in the leaf ``weights`` module.
+__all__ = [
+    "CandidateCostWeights",
+    "feasible_candidates",
+    "select_trajectory_candidate",
+    "trajectory_cost",
+]
 
 # Deterministic preference order for exact cost ties.
 _CANDIDATE_ORDER = (BRANCH_SWEEP, CONTOUR_FOLLOW, AREA_SWEEP)
 _PATTERN_ORDER = (SKELETON_TRAVERSAL, CONTOUR_FOLLOWING, LAWNMOWER, SPIRAL)
-
-
-@dataclass(frozen=True)
-class CandidateCostWeights:
-    """Weights of the unified trajectory cost."""
-
-    coverage_loss: float = 1.0
-    path_length: float = 0.3
-    action_complexity: float = 0.2
-    overlap_penalty: float = 0.3
 
 
 def trajectory_cost(

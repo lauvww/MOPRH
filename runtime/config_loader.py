@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional
 
 import yaml
 
@@ -90,12 +90,24 @@ def resolve_experiment(exp_id: str, config_dir: Path) -> ResolvedExperiment:
     if not splits:
         raise ConfigError(f"{config_path.name}: dataset.splits is required")
 
-    # The base action_points block is the flat config the algorithm resolver
-    # expects; the per-experiment `settings` block overrides the resolved
-    # dataclass so a baseline never restates the whole calibration.
+    # A baseline's `settings:` block may only flip existing settings. It is
+    # merged back into the flat `action_points:` config and resolved through
+    # the single resolver path, so every override gets the same validation
+    # (ranges, positivity, spacing floor) as the base calibration. Overriding
+    # the resolved dataclass directly would bypass those guards.
+    overrides = dict(merged.get("settings") or {})
+    if overrides:
+        valid = {field.name for field in dataclasses.fields(ActionPointSettings)}
+        unknown = set(overrides) - valid
+        if unknown:
+            raise ConfigError(
+                f"unknown settings override keys: {sorted(unknown)}; "
+                "a baseline may only flip existing settings, never invent keys"
+            )
+        flat_action_points = dict(merged.get("action_points") or {})
+        flat_action_points.update(overrides)
+        merged = {**merged, "action_points": flat_action_points}
     settings = resolve_action_point_settings(merged)
-    overrides = merged.get("settings") or {}
-    settings = _apply_settings_overrides(settings, overrides)
 
     return ResolvedExperiment(
         exp_id=exp_id,
@@ -109,18 +121,3 @@ def resolve_experiment(exp_id: str, config_dir: Path) -> ResolvedExperiment:
         settings=settings,
         merged_config=merged,
     )
-
-
-def _apply_settings_overrides(
-    settings: ActionPointSettings, overrides: dict
-) -> ActionPointSettings:
-    if not overrides:
-        return settings
-    valid = {f.name for f in dataclasses.fields(settings)}
-    unknown = set(overrides) - valid
-    if unknown:
-        raise ConfigError(
-            f"unknown settings override keys: {sorted(unknown)}; "
-            "a baseline may only flip existing settings, never invent keys"
-        )
-    return dataclasses.replace(settings, **overrides)

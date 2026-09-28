@@ -14,10 +14,17 @@ from typing import Dict, List, Optional
 
 
 def _latest_run(exp_dir: Path) -> Path:
-    runs = sorted((exp_dir / "runs").glob("*"))
+    """Most recent completed run, by modification time.
+
+    Ordered by mtime, not lexicographically: a named run such as ``full``
+    sorts after timestamped ids like ``20260928-120000``, so name order would
+    silently report a stale run as "latest". Ties fall back to name order.
+    """
+
+    runs = [p for p in (exp_dir / "runs").glob("*") if p.is_dir()]
     if not runs:
         raise FileNotFoundError(f"no runs under {exp_dir}")
-    return runs[-1]
+    return max(runs, key=lambda p: (p.stat().st_mtime, p.name))
 
 
 def _load_summary(repo_root: Path, exp_id: str, run_id: Optional[str]) -> dict:
@@ -36,7 +43,7 @@ _METRICS = [
     ("mean_image_coverage", "mean_img_cov", 6),
     ("action_points", "points", 0),
     ("segments", "segments", 0),
-    ("repositions", "repos", 0),
+    ("route_internal_breaks", "breaks", 0),
     ("execution_length_px", "exec_len", 1),
 ]
 

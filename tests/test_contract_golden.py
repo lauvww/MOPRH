@@ -2,14 +2,17 @@
 
 Ground truth was captured on Ground_SAM commit ``00c1387`` by calling
 ``_mask_geometry(mask, action_point_settings=settings)`` on 12 representative
-masks and storing the resulting ``instances`` geometry (with the ndarray route
-fields removed and floats rounded to 6 places). This test reruns the migrated
+masks and storing the **full** top-level geometry — every aggregate field as
+well as the per-instance records (with the ndarray route fields removed and
+floats rounded to 6 places). This test reruns the migrated
 ``PRISM.utils.export._mask_geometry`` on the same masks with the same settings
-and asserts the cleaned instances are field-for-field identical to the fixtures.
+and asserts the whole cleaned structure is field-for-field identical to the
+fixtures.
 
 Any drift here means the migration changed algorithm behaviour, so the fixtures
 and the comparison are deliberately strict: no rounding slack beyond the 6-place
-capture, no field is skipped.
+capture, no field is skipped — top-level aggregates (counts, bbox, route sums,
+status histograms, action_point_config) included.
 """
 
 from __future__ import annotations
@@ -48,6 +51,13 @@ _DROPPED_NDARRAY_KEYS = {
     "route_support_mask",
     "covered_mask",
 }
+
+# Fixture bookkeeping keys added at capture time, not part of _mask_geometry.
+_FIXTURE_ONLY_KEYS = {"mask_sum", "mask_rel"}
+
+# Fields that legitimately differ between a mask file and its capture (the
+# settings echo is captured from the fixture config; compare separately).
+_SETTINGS_ECHO_KEY = "action_point_config"
 
 
 def _clean(value):
@@ -89,10 +99,8 @@ def _picks():
 
 
 @pytest.mark.parametrize("pick", _picks(), ids=lambda p: p["fixture"])
-def test_golden_instances_match(pick):
-    fixture = json.loads(
-        (_FIXTURE_DIR / pick["fixture"]).read_text(encoding="utf-8")
-    )
+def test_golden_full_geometry_matches(pick):
+    fixture = json.loads((_FIXTURE_DIR / pick["fixture"]).read_text(encoding="utf-8"))
     settings = resolve_action_point_settings(_SETTINGS_CONFIG)
     mask = _load_mask(pick["mask_rel"])
 
@@ -102,9 +110,23 @@ def test_golden_instances_match(pick):
     assert int(mask.sum()) == int(fixture["mask_sum"])
     assert int(geometry["instance_count"]) == int(fixture["instance_count"])
 
-    produced = _clean(geometry["instances"])
+    # Compare the FULL top-level structure, not just instances: every
+    # aggregate field (counts, bbox, route sums, status histograms, the
+    # settings echo) must survive the extraction untouched.
+    produced = {
+        key: value
+        for key, value in _clean(geometry).items()
+        if key not in _FIXTURE_ONLY_KEYS
+    }
     # The fixtures are JSON, so round-trip the expected side too; this keeps
     # tuple/list and int/float representations aligned with the produced side.
-    expected = json.loads(json.dumps(fixture["instances"]))
+    expected = {
+        key: value
+        for key, value in json.loads(json.dumps(fixture)).items()
+        if key not in _FIXTURE_ONLY_KEYS
+    }
 
+    assert set(produced) == set(expected)
     assert produced == expected
+    # The settings echo must equal the live resolved settings exactly.
+    assert produced[_SETTINGS_ECHO_KEY] == _clean(settings.as_dict())

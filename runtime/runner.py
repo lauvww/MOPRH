@@ -18,14 +18,14 @@ error, not a verdict.
 from __future__ import annotations
 
 import csv
-import dataclasses
 import hashlib
 import json
+import logging
 import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import numpy as np
 from PIL import Image
@@ -56,7 +56,49 @@ def _prism_commit(repo_root: Path) -> str:
         return "uninitialized"
 
 
-def _load_mask(path: Path) -> Optional[np.ndarray]:
+def _setup_logging(
+    *, repo_root: Path, exp_id: str, run_id: str, log_level: str
+) -> logging.Logger:
+    """Log to console plus ``logs/<exp>/runs/<run_id>/run.log``.
+
+    ``logs/<exp>/latest.log`` always mirrors the most recent run, so the
+    current experiment's log can be read without knowing the run id.
+    """
+
+    level = getattr(logging, str(log_level).upper(), logging.INFO)
+    logger = logging.getLogger(f"prism.{exp_id}")
+    logger.setLevel(level)
+    logger.propagate = False
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+
+    log_dir = repo_root / "logs" / exp_id / "runs" / run_id
+    log_dir.mkdir(parents=True, exist_ok=True)
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+
+    file_handler = logging.FileHandler(log_dir / "run.log")
+    file_handler.setFormatter(formatter)
+    logger.addHandler(file_handler)
+
+    latest_dir = repo_root / "logs" / exp_id
+    latest_dir.mkdir(parents=True, exist_ok=True)
+    latest_handler = logging.FileHandler(latest_dir / "latest.log", mode="w")
+    latest_handler.setFormatter(formatter)
+    logger.addHandler(latest_handler)
+
+    console = logging.StreamHandler()
+    console.setFormatter(formatter)
+    logger.addHandler(console)
+    return logger
+
+
+def _load_mask(path: Path) -> np.ndarray:
+    """Load a mask as a 2D boolean array.
+
+    Raises on anything that cannot be planned (non-2D image): a broken input is
+    an error, and the run stops rather than silently recording a wrong number.
+    """
+
     arr = np.array(Image.open(path))
     if arr.ndim != 2:
         raise ValueError(f"mask must be single-channel 2D, got {arr.shape}: {path}")
@@ -64,6 +106,17 @@ def _load_mask(path: Path) -> Optional[np.ndarray]:
 
 
 def _sweep_mask(shape, segments, radius_px: float) -> np.ndarray:
+    """Footprint union of the selected trajectory's accounting segments.
+
+    This is an INDEPENDENT recomputation of "tool footprint ∩ dirty" from the
+    exported accounting segments. It is deliberately not compared against the
+    planner's self-reported per-route coverage: the physical footprint also
+    sweeps neighbouring dirt, so the recomputation is >= the planner's number
+    and the two measures answer different questions. Both arms of any A/B
+    comparison use this same recomputation, so the difference table is
+    internally consistent.
+    """
+
     covered = np.zeros(shape, dtype=bool)
     for segment in segments:
         points = segment.get("action_points_xy", []) or []
@@ -95,7 +148,7 @@ def run_experiment(
     exp_id: str,
     config_dir: Path,
     repo_root: Path,
-    run_id: Optional[str] = None,
+    run_id: str | None = None,
     limit: int = -1,
     log_level: str = "INFO",
 ) -> Path:
@@ -106,6 +159,12 @@ def run_experiment(
     run_id = run_id or datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = repo_root / "results" / exp_id / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    logger = _setup_logging(
+        repo_root=repo_root, exp_id=exp_id, run_id=run_id, log_level=log_level
+    )
+    logger.info(
+        "experiment %s (%s) -> %s", exp_id, experiment.title, run_dir
+    )
 
     masks = _list_masks(experiment.dataset_path, experiment.dataset_splits)
     if limit and limit > 0:
@@ -119,21 +178,26 @@ def run_experiment(
     for index, (image_id, mask_path) in enumerate(masks, start=1):
         input_hashes[image_id] = _sha256(mask_path)
         binary = _load_mask(mask_path)
-        if binary is None or not binary.any():
+        if not binary.any():
             per_image.append(_empty_row(image_id))
             continue
 
         routes = action_routes_for_mask(binary, settings)
         swept = np.zeros(binary.shape, dtype=bool)
-        points = segments = repositions = 0
+        points = segments = breaks = 0
         exec_length = 0.0
         for route in routes:
             sweep_segments = route.get("planned_sweep_segments", []) or []
-            swept |= np.logical_and(binary, _sweep_mask(binary.shape, sweep_segments, radius_px))
+            swept |= np.logical_and(
+                binary, _sweep_mask(binary.shape, sweep_segments, radius_px)
+            )
             points += len(route.get("points", []) or [])
             route_segments = route.get("segments", []) or []
             segments += len(route_segments)
-            repositions += max(0, len(route_segments) - 1)
+            # Per route, how many times its exported motion is broken into
+            # separate continuous segments. A segment break means the tool
+            # stops and starts again; it is NOT a tool-lift between targets.
+            breaks += max(0, len(route_segments) - 1)
             exec_length += float(route.get("planned_path_length_px", 0.0) or 0.0)
             selected = str(route.get("trajectory_primitive_type", "branch_sweep"))
             selection_counts[selected] = selection_counts.get(selected, 0) + 1
@@ -146,7 +210,7 @@ def run_experiment(
                 "routes": len(routes),
                 "action_points": points,
                 "segments": segments,
-                "repositions": repositions,
+                "route_internal_breaks": breaks,
                 "dirt_px": dirt,
                 "covered_px": covered,
                 "coverage": round(covered / max(1, dirt), 6),
@@ -154,7 +218,9 @@ def run_experiment(
             }
         )
         if index % 10 == 0:
-            print(f"[{index}/{len(masks)}] {time.time() - started:.0f}s", flush=True)
+            logger.info(
+                "[%d/%d] %.0fs", index, len(masks), time.time() - started
+            )
 
     per_image_path = run_dir / "per_image.csv"
     _write_per_image(per_image_path, per_image)
@@ -182,7 +248,7 @@ def run_experiment(
     (run_dir / "provenance.json").write_text(
         json.dumps(provenance, ensure_ascii=False, indent=2)
     )
-    print(f"run complete: {run_dir}")
+    logger.info("run complete: %s", run_dir)
     return run_dir
 
 
@@ -192,7 +258,7 @@ def _empty_row(image_id: str) -> Dict[str, object]:
         "routes": 0,
         "action_points": 0,
         "segments": 0,
-        "repositions": 0,
+        "route_internal_breaks": 0,
         "dirt_px": 0,
         "covered_px": 0,
         "coverage": 0.0,
@@ -205,7 +271,7 @@ _PER_IMAGE_FIELDS = [
     "routes",
     "action_points",
     "segments",
-    "repositions",
+    "route_internal_breaks",
     "dirt_px",
     "covered_px",
     "coverage",
@@ -231,7 +297,7 @@ def _summary(experiment, rows: List[Dict[str, object]], selection_counts) -> dic
         "nonempty_images": len(nonempty),
         "action_points": sum(int(r["action_points"]) for r in rows),
         "segments": sum(int(r["segments"]) for r in rows),
-        "repositions": sum(int(r["repositions"]) for r in rows),
+        "route_internal_breaks": sum(int(r["route_internal_breaks"]) for r in rows),
         "execution_length_px": round(sum(float(r["execution_length_px"]) for r in rows), 3),
         "dirt_px": dirt,
         "covered_px": covered,

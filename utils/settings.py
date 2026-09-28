@@ -92,7 +92,7 @@ class ActionPointSettings:
     def candidate_cost_weights(self):
         """Weights of the unified multi-candidate trajectory cost."""
 
-        from .selection import CandidateCostWeights
+        from .weights import CandidateCostWeights
 
         return CandidateCostWeights(
             coverage_loss=float(self.candidate_cost_coverage_loss_weight),
