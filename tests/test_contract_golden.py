@@ -13,6 +13,13 @@ Any drift here means the migration changed algorithm behaviour, so the fixtures
 and the comparison are deliberately strict: no rounding slack beyond the 6-place
 capture, no field is skipped — top-level aggregates (counts, bbox, route sums,
 status histograms, action_point_config) included.
+
+The 12 input masks are frozen copies of the 64B raw-draft masks as of Ground_SAM
+commit ``00c1387`` (copied from ``sam3_draft_cache`` on 2026-10-08 when the
+production dataset switched to the post-intersection exported masks). The
+baseline pins the algorithm against its original capture inputs, so dataset
+swaps cannot move it; a deliberate re-baseline requires regenerating both the
+frozen masks and the geometry fixtures together and documenting the diff.
 """
 
 from __future__ import annotations
@@ -28,7 +35,11 @@ from PRISM.utils.export import _mask_geometry
 from PRISM.utils.settings import resolve_action_point_settings
 
 _FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "golden_00c1387"
-_MASK_ROOT = Path(__file__).resolve().parents[1] / "data" / "mask_64B"
+# The 12 capture-time inputs are frozen inside the fixture directory. The
+# contract test deliberately does NOT read the mutable production dataset
+# (data/mask_64B now holds the post-intersection exported masks): a dataset
+# swap must never silently move the algorithm baseline.
+_MASK_ROOT = _FIXTURE_DIR / "masks"
 
 # The exact config the fixtures were generated with. Every candidate and
 # consolidation field is left at the dataclass default, matching capture time.

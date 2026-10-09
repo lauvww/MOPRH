@@ -13,3 +13,6 @@ logs/
 # Editor / OS noise
 .DS_Store
 *.swp
+
+# Assistant tooling session storage (not project content)
+.cortexkit/

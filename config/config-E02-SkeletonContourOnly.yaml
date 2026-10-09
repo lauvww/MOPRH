@@ -1,0 +1,18 @@
+# E02 — skeleton + contour candidates only.
+#
+# Reproduces the paper-Table-6 row "骨架+轮廓候选" that has no archived run:
+# skeleton traversal plus the contour-following family, with both area-sweep
+# families (lawnmower / spiral) disabled. Difference from E00 is exactly one
+# settings block; no algorithm code changed.
+extends: base.yaml
+title: Skeleton + contour candidates only
+hypothesis: >
+  Contour following recovers the compact-stain coverage that the single-point
+  skeleton baseline loses, without the extra waypoints area sweeps introduce.
+  E02 isolates the contour family's contribution; E03 isolates the area
+  families' contribution; E00 (all families) and E01 (skeleton only) are the
+  two endpoints already archived.
+parent: E00
+settings:
+  candidate_lawnmower_enabled: false
+  candidate_spiral_enabled: false

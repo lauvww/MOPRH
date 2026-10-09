@@ -1,0 +1,16 @@
+# E03 — skeleton + area candidates only.
+#
+# Reproduces the paper-Table-6 row "骨架+面积候选" that has no archived run:
+# skeleton traversal plus the area-sweep families (lawnmower / spiral), with
+# the contour-following family disabled. Difference from E00 is exactly one
+# settings block; no algorithm code changed.
+extends: base.yaml
+title: Skeleton + area (sweep) candidates only
+hypothesis: >
+  Area sweeps add coverage on targets whose eroded center workspace is non
+  empty, at the cost of more waypoints than the skeleton traversal. E03
+  isolates the area families' contribution against E02 (contour only) and the
+  archived endpoints E00 (all families) / E01 (skeleton only).
+parent: E00
+settings:
+  candidate_contour_enabled: false

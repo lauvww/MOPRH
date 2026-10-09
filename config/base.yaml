@@ -11,7 +11,7 @@ dataset:
   source:
     run: 64B-SinkFullChainValTest/20260920-223958
     commit: c913507
-    note: read-only copy of Ground_SAM exported draft masks
+    note: read-only copy of Ground_SAM 64B final exported masks (clean-basin gate + allowed_region pixel intersection applied)
 
 action_points:
   mode: hardware_aware
