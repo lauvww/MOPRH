@@ -103,6 +103,77 @@ def polyline_length(points: Sequence[Sequence[int]]) -> float:
     return float(np.linalg.norm(np.diff(coordinates, axis=0), axis=1).sum())
 
 
+def _resample_by_run(coordinates: np.ndarray, min_run_px: float) -> np.ndarray:
+    """Keep one sample per run of at least ``min_run_px`` along the arc.
+
+    A dense (per-pixel) polyline jitters by rasterization noise; measuring
+    heading changes between adjacent samples counts that noise as turns the
+    controller never pays for. Keeping one sample per run measures direction
+    changes at the scale the tool reorients over. The trailing stub shorter
+    than one run is dropped: its direction is already represented by the
+    last kept run, and a path shorter than two runs contains no payable
+    turn at this scale.
+
+    Runs are measured along the arc, so the decimation is a monotone
+    search over cumulative length rather than a per-sample scan.
+    """
+
+    min_run = float(min_run_px)
+    if min_run <= 0.0 or len(coordinates) < 2:
+        return coordinates
+    steps = np.linalg.norm(np.diff(coordinates, axis=0), axis=1)
+    arc = np.concatenate([[0.0], np.cumsum(steps)])
+    if float(arc[-1]) < min_run:
+        # Shorter than one run: no payable turn at this scale.
+        return coordinates[:1]
+    kept: List[int] = [0]
+    threshold = min_run
+    while True:
+        index = int(np.searchsorted(arc, threshold, side="left"))
+        if index >= len(arc):
+            break
+        kept.append(index)
+        threshold = float(arc[index]) + min_run
+    return np.asarray(coordinates[kept], dtype=np.float64)
+
+
+def polyline_turn_count(
+    points: Sequence[Sequence[int]],
+    *,
+    angle_threshold_deg: float = 30.0,
+    min_run_px: float = 0.0,
+) -> int:
+    """Count heading changes along a polyline above an angle threshold.
+
+    Heading changes are measured between runs of at least ``min_run_px``
+    arc length -- the tool radius in planning -- not between adjacent
+    samples: rasterization jitter between neighbouring pixels is not a
+    heading change the controller pays for. ``min_run_px=0`` measures the
+    raw samples. Zero-length steps are skipped so resampled polylines do
+    not register spurious turns. The threshold is a turn-cost granularity
+    knob, not a geometry filter: only direction changes the controller
+    must actually pay for are counted.
+    """
+
+    if len(points) < 3:
+        return 0
+    coordinates = np.asarray(
+        [[float(point[0]), float(point[1])] for point in points], dtype=np.float64
+    )
+    coordinates = _resample_by_run(coordinates, min_run_px)
+    if len(coordinates) < 3:
+        return 0
+    steps = np.diff(coordinates, axis=0)
+    lengths = np.linalg.norm(steps, axis=1)
+    keep = lengths > 1e-9
+    if int(keep.sum()) < 2:
+        return 0
+    directions = steps[keep] / lengths[keep, None]
+    cosines = np.clip(np.sum(directions[:-1] * directions[1:], axis=1), -1.0, 1.0)
+    angles = np.degrees(np.arccos(cosines))
+    return int(np.count_nonzero(angles >= float(angle_threshold_deg)))
+
+
 def polyline_mask(shape: Tuple[int, int], points: Sequence[Sequence[int]]) -> np.ndarray:
     """Rasterize a point sequence without silently clipping its coordinates."""
 

@@ -1,9 +1,11 @@
 import math
 import unittest
+from pathlib import Path
 
 import cv2
 import numpy as np
 
+from PRISM.utils.candidates import path_motion_breakdown
 from PRISM.utils.consolidation import (
     _consolidate_trajectory_segments,
     _split_route_points_by_mask,
@@ -14,7 +16,11 @@ from PRISM.utils.export import _mask_geometry
 from PRISM.utils.planner import action_routes_for_mask
 from PRISM.utils.settings import resolve_action_point_settings
 from PRISM.utils.skeleton import _project_processing_walk
-from PRISM.utils.workspace import polyline_length as _polyline_length
+from PRISM.utils.weights import ExecutionCostModel
+from PRISM.utils.workspace import (
+    polyline_length as _polyline_length,
+    polyline_turn_count,
+)
 
 
 class _DottedConfig(dict):
@@ -1338,6 +1344,300 @@ class MultiCandidateTrajectoryTests(unittest.TestCase):
             region_diagnostics=diagnostics,
         )
         self.assertEqual(len(empty), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+class ExecutionCostAndPrimitiveFamilyTests(unittest.TestCase):
+    """Unified execution cost model and single-primitive family arms.
+
+    The execution cost model is part of PRISM's candidate selection: in
+    ``execution_time`` mode the length term is replaced by predicted
+    controller time, while the coverage hard gate and the deterministic
+    tie-break are untouched. The ``candidate_skeleton_enabled`` knob builds
+    the plan's single-primitive arms (contour-only / area-only) without a
+    second code path.
+    """
+
+    def _settings(self, **overrides):
+        payload = {
+            "action_points.mode": "hardware_aware",
+            "action_points.hardware_profile": "synthetic_candidate_calibration",
+            "action_points.tool_effective_coverage_diameter_mm": 1.0,
+            "action_points.deployment_mm_per_px": 0.1,
+            "action_points.route_overlap_ratio": 0.2,
+            "action_points.min_actionable_dirt_area_mm2": 0.01,
+            "action_points.route_processing_max_size": 1024,
+            "action_points.candidates_enabled": True,
+        }
+        payload.update(overrides)
+        return resolve_action_point_settings(_DottedConfig(payload))
+
+    def _compact_disk(self, radius=90):
+        mask = np.zeros((2 * radius + 20, 2 * radius + 20), dtype=np.uint8)
+        center = radius + 10
+        cv2.circle(mask, (center, center), radius, 1, -1)
+        return mask.astype(bool)
+
+    def _audit_terms(self, row):
+        return {
+            key[len("term_") :]: float(value)
+            for key, value in row.items()
+            if key.startswith("term_")
+        }
+
+    # ------------------------------------------------------------------
+    # candidate_skeleton_enabled
+    # ------------------------------------------------------------------
+
+    def test_skeleton_family_can_be_switched_off_for_contour_only_arm(self):
+        mask = self._compact_disk(90)
+        settings = self._settings(
+            **{
+                "action_points.candidate_skeleton_enabled": False,
+                "action_points.candidate_lawnmower_enabled": False,
+                "action_points.candidate_spiral_enabled": False,
+            }
+        )
+        geometry = _mask_geometry(mask, action_point_settings=settings)
+        candidates = geometry["instances"][0]["trajectory_candidates"]
+        types = {str(row["candidate_type"]) for row in candidates}
+        self.assertNotIn("branch_sweep", types)
+        self.assertIn("contour_follow", types)
+        self.assertEqual(
+            geometry["action_point_config"]["trajectory_candidate_types"],
+            "contour_follow",
+        )
+
+    def test_skeleton_family_can_be_switched_off_for_area_only_arm(self):
+        mask = self._compact_disk(90)
+        settings = self._settings(
+            **{
+                "action_points.candidate_skeleton_enabled": False,
+                "action_points.candidate_contour_enabled": False,
+            }
+        )
+        geometry = _mask_geometry(mask, action_point_settings=settings)
+        candidates = geometry["instances"][0]["trajectory_candidates"]
+        types = {str(row["candidate_type"]) for row in candidates}
+        self.assertNotIn("branch_sweep", types)
+        self.assertNotIn("contour_follow", types)
+        self.assertTrue(
+            types.issubset({"area_sweep"}), f"unexpected families: {sorted(types)}"
+        )
+        self.assertEqual(
+            geometry["action_point_config"]["trajectory_candidate_types"],
+            "area_sweep",
+        )
+
+    def test_disabling_every_candidate_family_is_a_config_error(self):
+        with self.assertRaises(ValueError) as caught:
+            self._settings(
+                **{
+                    "action_points.candidate_skeleton_enabled": False,
+                    "action_points.candidate_contour_enabled": False,
+                    "action_points.candidate_lawnmower_enabled": False,
+                    "action_points.candidate_spiral_enabled": False,
+                }
+            )
+        self.assertIn("every candidate family is disabled", str(caught.exception))
+
+    def test_skeleton_only_baseline_is_unaffected_by_the_new_knob(self):
+        mask = self._compact_disk(90)
+        settings = self._settings(**{"action_points.candidates_enabled": False})
+        geometry = _mask_geometry(mask, action_point_settings=settings)
+        instance = geometry["instances"][0]
+        self.assertEqual(instance["trajectory_primitive_type"], "branch_sweep")
+        self.assertEqual(
+            geometry["action_point_config"]["trajectory_candidate_types"],
+            "branch_sweep",
+        )
+
+    def test_default_family_set_echo_is_unchanged(self):
+        mask = self._compact_disk(90)
+        settings = self._settings()
+        geometry = _mask_geometry(mask, action_point_settings=settings)
+        self.assertEqual(
+            geometry["action_point_config"]["trajectory_candidate_types"],
+            "branch_sweep,contour_follow,area_sweep",
+        )
+
+    # ------------------------------------------------------------------
+    # Execution cost model
+    # ------------------------------------------------------------------
+
+    def test_execution_cost_model_matches_component_arithmetic(self):
+        model = ExecutionCostModel(
+            sweep_speed_mm_s=10.0,
+            transfer_speed_mm_s=20.0,
+            turn_time_s=1.0,
+            contact_switch_time_s=0.5,
+            mm_per_px=0.1,
+        )
+        # 100 px = 10 mm at 10 mm/s -> 1.0 s; 40 px = 4 mm at 20 mm/s -> 0.2 s;
+        # two turns -> 2.0 s; three contact switches -> 1.5 s.
+        self.assertAlmostEqual(
+            model.time_s(
+                sweep_length_px=100.0,
+                transfer_length_px=40.0,
+                turn_count=2,
+                contact_switch_count=3,
+            ),
+            4.7,
+            places=9,
+        )
+
+    def test_path_motion_breakdown_splits_all_four_components(self):
+        polylines = [
+            [[0, 0], [0, 10]],
+            [[5, 0], [5, 10]],
+            [[0, 0], [10, 0], [10, 10]],
+        ]
+        sweep, transfer, turns, switches = path_motion_breakdown(polylines)
+        self.assertAlmostEqual(sweep, 40.0, places=9)
+        self.assertAlmostEqual(
+            transfer,
+            math.hypot(5.0, -10.0) + math.hypot(-5.0, 10.0),
+            places=9,
+        )
+        self.assertEqual(turns, 1)
+        self.assertEqual(switches, 3)
+
+    def test_polyline_turn_count_ignores_collinear_resampling(self):
+        self.assertEqual(polyline_turn_count([[0, 0], [1, 0], [2, 0], [3, 0]]), 0)
+        self.assertEqual(polyline_turn_count([[0, 0], [10, 0], [10, 10]]), 1)
+        self.assertEqual(polyline_turn_count([[0, 0], [10, 0]]), 0)
+
+    def test_execution_time_mode_reports_time_terms_and_keeps_cost_arithmetic(
+        self,
+    ):
+        mask = self._compact_disk(90)
+        settings = self._settings(
+            **{
+                "action_points.candidate_cost_model": "execution_time",
+                "action_points.execution_sweep_speed_mm_s": 10.0,
+                "action_points.execution_transfer_speed_mm_s": 20.0,
+                "action_points.execution_turn_time_s": 0.05,
+                "action_points.execution_contact_switch_time_s": 0.02,
+            }
+        )
+        geometry = _mask_geometry(mask, action_point_settings=settings)
+        rows = geometry["instances"][0]["trajectory_candidates"]
+        self.assertTrue(rows)
+        weights = settings.candidate_cost_weights
+        for row in rows:
+            terms = self._audit_terms(row)
+            self.assertIn("execution_time_s", terms)
+            self.assertGreaterEqual(float(terms["execution_time_s"]), 0.0)
+            # The cost arithmetic is checked against the live weights, not
+            # against a second copy of them: encoded action points are a
+            # representation-scale metric and default to weight zero.
+            recomputed = (
+                float(weights.coverage_loss) * terms["coverage_loss"]
+                + float(weights.path_length) * terms["path_length"]
+                + float(weights.action_complexity) * terms["action_complexity"]
+                + float(weights.overlap_penalty) * terms["overlap_penalty"]
+            )
+            self.assertAlmostEqual(float(row["cost"]), recomputed, places=9)
+        # The coverage hard gate is identical in both modes: the selected
+        # candidate still covers within tolerance of the best candidate.
+        selected = next(row for row in rows if row["selected"])
+        best_ratio = max(float(row["coverage_ratio"]) for row in rows)
+        self.assertGreaterEqual(
+            float(selected["coverage_ratio"]),
+            best_ratio
+            - float(settings.candidate_coverage_sacrifice_tolerance)
+            - 1e-9,
+        )
+
+    def test_legacy_mode_does_not_report_time_terms(self):
+        mask = self._compact_disk(90)
+        settings = self._settings()
+        geometry = _mask_geometry(mask, action_point_settings=settings)
+        rows = geometry["instances"][0]["trajectory_candidates"]
+        for row in rows:
+            self.assertNotIn("execution_time_s", self._audit_terms(row))
+
+    def test_execution_time_mode_is_deterministic(self):
+        mask = self._compact_disk(90)
+        settings = self._settings(
+            **{"action_points.candidate_cost_model": "execution_time"}
+        )
+        first = _mask_geometry(mask, action_point_settings=settings)
+        second = _mask_geometry(mask, action_point_settings=settings)
+        self.assertEqual(
+            [
+                (row["candidate_type"], row["cost"], row["selected"])
+                for row in first["instances"][0]["trajectory_candidates"]
+            ],
+            [
+                (row["candidate_type"], row["cost"], row["selected"])
+                for row in second["instances"][0]["trajectory_candidates"]
+            ],
+        )
+
+    def test_settings_echo_carries_the_frozen_cost_model(self):
+        settings = self._settings(
+            **{"action_points.candidate_cost_model": "execution_time"}
+        )
+        echo = settings.as_dict()
+        self.assertEqual(echo["candidate_cost_model"], "execution_time")
+        self.assertEqual(echo["execution_sweep_speed_mm_s"], 50.0)
+        self.assertEqual(echo["execution_transfer_speed_mm_s"], 120.0)
+        self.assertEqual(echo["execution_turn_time_s"], 0.4)
+        self.assertEqual(echo["execution_contact_switch_time_s"], 0.25)
+        self.assertTrue(settings.uses_execution_time_cost)
+
+
+class ExperimentConfigTests(unittest.TestCase):
+    """The plan's new baseline and ablation configs must resolve as intended."""
+
+    def _resolve(self, experiment_id):
+        from PRISM.runtime.config_loader import resolve_experiment
+
+        config_dir = Path(__file__).resolve().parents[1] / "config"
+        return resolve_experiment(experiment_id, config_dir)
+
+    def test_contour_only_config_resolves_to_the_contour_arm(self):
+        experiment = self._resolve("E05")
+        settings = experiment.settings
+        self.assertFalse(settings.candidate_skeleton_enabled)
+        self.assertTrue(settings.candidate_contour_enabled)
+        self.assertFalse(settings.candidate_lawnmower_enabled)
+        self.assertFalse(settings.candidate_spiral_enabled)
+        self.assertFalse(settings.uses_execution_time_cost)
+
+    def test_area_only_config_resolves_to_the_area_arm(self):
+        experiment = self._resolve("E06")
+        settings = experiment.settings
+        self.assertFalse(settings.candidate_skeleton_enabled)
+        self.assertFalse(settings.candidate_contour_enabled)
+        self.assertTrue(settings.candidate_lawnmower_enabled)
+        self.assertTrue(settings.candidate_spiral_enabled)
+        self.assertFalse(settings.uses_execution_time_cost)
+
+    def test_execution_cost_config_resolves_to_the_time_model(self):
+        experiment = self._resolve("E07")
+        settings = experiment.settings
+        self.assertTrue(settings.candidate_skeleton_enabled)
+        self.assertTrue(settings.candidate_contour_enabled)
+        self.assertTrue(settings.candidate_lawnmower_enabled)
+        self.assertTrue(settings.candidate_spiral_enabled)
+        self.assertTrue(settings.uses_execution_time_cost)
+        model = settings.execution_cost_model
+        self.assertEqual(model.sweep_speed_mm_s, 50.0)
+        self.assertEqual(model.transfer_speed_mm_s, 120.0)
+        self.assertEqual(model.mm_per_px, settings.deployment_mm_per_px)
+
+    def test_legacy_experiments_keep_the_length_cost_model(self):
+        for experiment_id in ("E00", "E01", "E02", "E03"):
+            settings = self._resolve(experiment_id).settings
+            self.assertFalse(
+                settings.uses_execution_time_cost,
+                f"{experiment_id} must keep the legacy cost model",
+            )
+            self.assertTrue(settings.candidate_skeleton_enabled)
 
 
 if __name__ == "__main__":

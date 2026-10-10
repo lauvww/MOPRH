@@ -23,7 +23,7 @@ from .primitives import (
     SKELETON_TRAVERSAL,
     SPIRAL,
 )
-from .weights import CandidateCostWeights
+from .weights import CandidateCostWeights, ExecutionCostModel
 
 # Re-exported for callers that historically imported the weight type from the
 # selection module; the definition now lives in the leaf ``weights`` module.
@@ -50,6 +50,8 @@ def trajectory_cost(
     tool_diameter_px: float,
     weights: CandidateCostWeights,
     length_reference_px: float = 0.0,
+    execution_model: Optional[ExecutionCostModel] = None,
+    execution_time_reference_s: float = 0.0,
 ) -> Tuple[float, Dict[str, float]]:
     """Unified multi-objective cost of one trajectory candidate.
 
@@ -61,6 +63,19 @@ def trajectory_cost(
     length is normalized against the shortest traversal the candidate set can
     achieve (``length_reference_px``), floored by the theoretical single-sweep
     length of the target area.
+
+    The action-complexity term is a representation-scale metric (encoded
+    action points), reported in the audit terms but weighted zero by
+    default: it is not an execution-complexity driver, because the frozen
+    controller cost prices motion components, not point counts, and point
+    counts differ by encoding family rather than by execution difficulty.
+
+    When ``execution_model`` is given, the length term is replaced by the
+    predicted execution time under that frozen controller-level model
+    (sweep + transfer + turn + contact-switch time, normalized the same way).
+    The remaining terms, the coverage hard gate and the tie-break are
+    untouched, so the two modes differ only in what "cheaper" means. The raw
+    seconds are reported in the audit terms either way.
     """
 
     target = max(1, int(uncovered_target_pixels))
@@ -85,13 +100,38 @@ def trajectory_cost(
     overlap_penalty = 1.0 - (covered / footprint)
     terms = {
         "coverage_loss": float(coverage_loss),
-        "path_length": float(length_norm),
         "action_complexity": float(action_norm),
         "overlap_penalty": float(overlap_penalty),
     }
+    if execution_model is not None:
+        execution_time_s = float(
+            execution_model.time_s(
+                sweep_length_px=float(candidate.sweep_length_px),
+                transfer_length_px=float(candidate.transfer_length_px),
+                turn_count=int(candidate.turn_count),
+                contact_switch_count=int(candidate.contact_switch_count),
+            )
+        )
+        single_sweep_time_s = float(
+            execution_model.time_s(
+                sweep_length_px=single_sweep_length,
+                transfer_length_px=0.0,
+                turn_count=0,
+                contact_switch_count=0,
+            )
+        )
+        time_reference = max(
+            1e-9, single_sweep_time_s, float(execution_time_reference_s)
+        )
+        terms["path_length"] = float(execution_time_s / time_reference)
+        terms["execution_time_s"] = execution_time_s
+        path_term = terms["path_length"]
+    else:
+        terms["path_length"] = float(length_norm)
+        path_term = terms["path_length"]
     cost = (
         float(weights.coverage_loss) * terms["coverage_loss"]
-        + float(weights.path_length) * terms["path_length"]
+        + float(weights.path_length) * path_term
         + float(weights.action_complexity) * terms["action_complexity"]
         + float(weights.overlap_penalty) * terms["overlap_penalty"]
     )

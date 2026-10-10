@@ -17,6 +17,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .candidates import path_motion_breakdown
 from .consolidation import (
     _consolidate_trajectory_segments,
     _segment_exits_mask,
@@ -454,10 +455,17 @@ def _tool_coverage_route_for_region(
     trajectory_primitive_type = "branch_sweep"
     cleaning_primitive: Dict[str, object] = {}
     planned_path_length_px = 0.0
+    # True when candidate generation was on but produced no candidate for
+    # this target (every family switched off or geometrically infeasible),
+    # so the route is the skeleton traversal by fallback rather than by
+    # selection. Recorded per route so single-primitive arms (I0) can tell
+    # a chosen skeleton apart from a forced one.
+    empty_pool_fallback = False
     if bool(settings.candidates_enabled):
         from .candidates import (
             TrajectoryCandidate,
             generate_alternative_trajectory_candidates,
+            path_motion_breakdown,
         )
         from .primitives import globalize_primitive_geometry
         from .selection import (
@@ -490,17 +498,41 @@ def _tool_coverage_route_for_region(
                     float(second[0][0]) - float(first[-1][0]),
                     float(second[0][1]) - float(first[-1][1]),
                 )
-        skeleton_path_length = float(_polyline_length(
-            [point for points_list in skeleton_path_polylines for point in points_list]
-        ))
-        skeleton_path_length += float(
+        # Full execution length of the skeleton route: the motion primitives
+        # (the sweep passes restated as waypoint programs, plus any return
+        # legs) plus the transitions between segments. This is exactly the
+        # quantity the route exports as planned_path_length_px, so the
+        # candidate is costed on the length the robot actually travels --
+        # the sweep passes must not be added a second time as polylines.
+        skeleton_execution_length = float(
             sum(
                 float(primitive.get("length_px", 0.0))
                 for primitive in motion_primitives
             )
+            + skeleton_transitions
         )
-        skeleton_path_length += float(skeleton_transitions)
         skeleton_anchor_count = int(sum(len(p) for p in skeleton_path_polylines))
+        # Execution-cost breakdown of the skeleton route. Lengths follow the
+        # executed program (the motion primitives plus the inter-segment
+        # transitions), so sweep + transfer reproduces the execution length
+        # exactly and matches what the route records. Turn and contact
+        # counts follow the sweep pass geometry. The two bases differ by a
+        # few percent because the accounting re-split and the waypoint
+        # program are different segmentations of the same walk; costing the
+        # program keeps the priced travel equal to the exported travel.
+        skeleton_return_length = float(
+            sum(
+                float(primitive.get("length_px", 0.0) or 0.0)
+                for primitive in motion_primitives
+                if str(primitive.get("primitive", "")) == "return_traverse"
+            )
+        )
+        skeleton_sweep_length = float(
+            max(0.0, skeleton_execution_length - skeleton_return_length - skeleton_transitions)
+        )
+        _, _, skeleton_turn_count, skeleton_switch_count = path_motion_breakdown(
+            skeleton_path_polylines, min_run_px=radius_px
+        )
         skeleton_candidate = TrajectoryCandidate(
             candidate_type="branch_sweep",
             pattern="skeleton_traversal",
@@ -526,11 +558,22 @@ def _tool_coverage_route_for_region(
             path_polylines=skeleton_path_polylines,
             coverage_mask=skeleton_coverage,
             footprint_pixels=skeleton_footprint_pixels,
-            path_length_px=float(skeleton_path_length),
+            path_length_px=float(skeleton_execution_length),
             action_count=skeleton_anchor_count,
             reposition_count=max(0, len(skeleton_path_polylines) - 1),
+            sweep_length_px=float(skeleton_sweep_length),
+            transfer_length_px=float(
+                skeleton_return_length + skeleton_transitions
+            ),
+            turn_count=int(skeleton_turn_count),
+            contact_switch_count=int(skeleton_switch_count),
         )
-        candidates = [skeleton_candidate]
+        # The skeleton family is a candidate like any other: it can be
+        # switched off to build the contour-only / area-only single-primitive
+        # arms, and an empty pool falls back to the skeleton traversal below.
+        candidates = []
+        if bool(getattr(settings, "candidate_skeleton_enabled", True)):
+            candidates.append(skeleton_candidate)
         candidates.extend(
             generate_alternative_trajectory_candidates(source_crop, settings)
         )
@@ -555,6 +598,44 @@ def _tool_coverage_route_for_region(
                 ),
             )
         )
+        # In execution-time mode the same normalization is applied to the
+        # predicted execution time under the frozen cost model, so the two
+        # modes are structurally identical and differ only in units.
+        execution_model = (
+            settings.execution_cost_model
+            if settings.uses_execution_time_cost
+            else None
+        )
+        execution_time_reference_s = 0.0
+        if execution_model is not None:
+            execution_time_reference_s = float(
+                max(
+                    1e-9,
+                    execution_model.time_s(
+                        sweep_length_px=int(source_crop.sum())
+                        / max(1.0, float(settings.effective_coverage_diameter_px)),
+                        transfer_length_px=0.0,
+                        turn_count=0,
+                        contact_switch_count=0,
+                    ),
+                    min(
+                        (
+                            execution_model.time_s(
+                                sweep_length_px=float(candidate.sweep_length_px),
+                                transfer_length_px=float(
+                                    candidate.transfer_length_px
+                                ),
+                                turn_count=int(candidate.turn_count),
+                                contact_switch_count=int(
+                                    candidate.contact_switch_count
+                                ),
+                            )
+                            for candidate in candidates
+                        ),
+                        default=0.0,
+                    ),
+                )
+            )
         costs = []
         new_coverages: Dict[int, int] = {}
         for index, candidate in enumerate(candidates):
@@ -574,6 +655,8 @@ def _tool_coverage_route_for_region(
                 tool_diameter_px=float(settings.effective_coverage_diameter_px),
                 weights=settings.candidate_cost_weights,
                 length_reference_px=length_reference_px,
+                execution_model=execution_model,
+                execution_time_reference_s=execution_time_reference_s,
             )
             costs.append((cost, terms))
         # Coverage is never traded away: only near-best-covering candidates
@@ -673,7 +756,11 @@ def _tool_coverage_route_for_region(
                 ]
                 motion_primitives = []
         else:
-            planned_path_length_px = float(skeleton_path_length)
+            # No candidate survived generation: the skeleton traversal is
+            # exported by fallback, not chosen. The flag keeps the audit
+            # honest about which single-primitive arms actually selected.
+            empty_pool_fallback = True
+            planned_path_length_px = float(skeleton_execution_length)
 
     points = [
         point
@@ -742,6 +829,36 @@ def _tool_coverage_route_for_region(
     target_area = int(source_crop.sum())
     covered_target_area = int(np.logical_and(source_crop, covered).sum())
     uncovered_target_area = int(target_area - covered_target_area)
+    planned_sweep_segments = _global_accounting_segments(
+        accounting_segments,
+        selected_segments,
+        (x1 + source_x1, y1 + source_y1),
+    )
+    # The length this route exports: the planned sweep path for a
+    # primitive-governed trajectory (executed as one continuous sweep
+    # generated from the primitive), the waypoint program plus returns and
+    # transitions for a skeleton route. One expression, used by both the
+    # cost decomposition and the exported field, so the two can never
+    # disagree -- including on the candidates-disabled path, where
+    # ``planned_path_length_px`` is never assigned inside the candidate
+    # block.
+    exported_planned_length_px = float(
+        planned_path_length_px
+        if trajectory_primitive_type != "branch_sweep"
+        else route_execution_length_px
+    )
+    # Execution-cost decomposition of the exported route, recorded once so
+    # the runner, the system-layer evaluator and the candidate audit all
+    # read the same four components. Lengths follow the executed program:
+    # sweep + transfer reproduces the exported execution length exactly.
+    # Turn and contact counts follow the exported sweep pass geometry.
+    route_motion_breakdown = _route_motion_breakdown(
+        exported_planned_length_px,
+        motion_primitives,
+        transition_length_px,
+        planned_sweep_segments,
+        min_run_px=radius_px,
+    )
     return {
         "points": points,
         "segments": selected_segments,
@@ -787,16 +904,14 @@ def _tool_coverage_route_for_region(
             if trajectory_primitive_type == "branch_sweep"
             else trajectory_primitive_type
         ),
+        "empty_pool_fallback": bool(empty_pool_fallback),
+        "path_motion_breakdown": dict(route_motion_breakdown),
         "cleaning_primitive": dict(cleaning_primitive),
         # Full physical traversal of the executed trajectory: the sweep path
         # for a primitive-governed route, the waypoint program plus returns
         # and transitions for a skeleton route. Deliberately the same field on
         # both paths so ablations compare like with like.
-        "planned_path_length_px": float(
-            planned_path_length_px
-            if trajectory_primitive_type != "branch_sweep"
-            else route_execution_length_px
-        ),
+        "planned_path_length_px": float(exported_planned_length_px),
         "trajectory_candidates": [
             dict(row) for row in trajectory_candidate_rows
         ],
@@ -808,11 +923,56 @@ def _tool_coverage_route_for_region(
         # every consumer sees the same correctly positioned sweep. The
         # intra-region accounting segments stay region-local inside the
         # planner and are never used for credit directly.
-        "planned_sweep_segments": _global_accounting_segments(
-            accounting_segments,
-            selected_segments,
-            (x1 + source_x1, y1 + source_y1),
-        ),
+        "planned_sweep_segments": planned_sweep_segments,
+    }
+
+
+def _route_motion_breakdown(
+    planned_path_length_px: float,
+    motion_primitives: List[Dict[str, object]],
+    transition_length_px: float,
+    planned_sweep_segments: List[Dict[str, object]],
+    *,
+    min_run_px: float,
+) -> Dict[str, float]:
+    """Decompose one exported route into execution-cost components.
+
+    Returns the four components the unified execution cost model prices:
+    sweep length, transfer length, turn count and contact-switch count.
+
+    Lengths follow the executed program -- the motion primitives plus the
+    inter-segment transitions -- so ``sweep + transfer`` reproduces the
+    route's planned execution length exactly and the evaluator prices the
+    travel the route exports. Only ``return_traverse`` primitives are
+    transfers; the ``sweep`` primitives restate the passes as waypoint
+    programs and must not be billed a second time. Turn and contact counts
+    follow the exported sweep pass geometry, measured between runs of at
+    least ``min_run_px`` (the tool radius) so rasterization jitter inside
+    a pass is not billed as controller turns.
+    """
+
+    return_legs = float(
+        sum(
+            float(primitive.get("length_px", 0.0) or 0.0)
+            for primitive in motion_primitives
+            if str(primitive.get("primitive", "")) == "return_traverse"
+        )
+    )
+    transfer_length = float(return_legs + float(transition_length_px))
+    sweep_length = float(max(0.0, float(planned_path_length_px) - transfer_length))
+    polylines = [
+        list(segment.get("action_points_xy") or [])
+        for segment in planned_sweep_segments
+    ]
+    polylines = [polyline for polyline in polylines if polyline]
+    _, _, turn_count, switch_count = path_motion_breakdown(
+        polylines, min_run_px=min_run_px
+    )
+    return {
+        "sweep_length_px": float(sweep_length),
+        "transfer_length_px": float(transfer_length),
+        "turn_count": int(turn_count),
+        "contact_switch_count": int(switch_count),
     }
 
 

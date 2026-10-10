@@ -1,0 +1,19 @@
+# E06 — area-only single-primitive arm (plan I0).
+#
+# Second arm of the plan's I0 baseline family: only the area-sweep families
+# (lawnmower / spiral) remain, with the skeleton and contour families switched
+# off. Area sweeps are selected least often by E00 (a small minority of
+# targets), so this arm measures the cost of forcing the area representation
+# everywhere, not the quality of the area primitive itself.
+extends: base.yaml
+title: Area-only baseline (single-primitive arm of I0)
+hypothesis: >
+  Area sweeps cover compact targets whose eroded center workspace is non
+  empty, but forced onto thin or branched stains they should lose coverage,
+  length, or both against the skeleton traversal. Together with E01 (skeleton
+  only) and E05 (contour only) this completes the I0 family that E00's
+  multi-primitive selection must beat per stain form.
+parent: E00
+settings:
+  candidate_skeleton_enabled: false
+  candidate_contour_enabled: false

@@ -5919,16 +5919,16 @@
           "pattern": "skeleton_traversal",
           "coverage_pixels": 1938347,
           "coverage_ratio": 0.607846,
-          "length": 52836.626021,
+          "length": 26364.174848,
           "action_count": 238,
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 1938347,
-          "cost": 1.27595,
+          "cost": 0.754464,
           "term_coverage_loss": 0.392154,
-          "term_path_length": 2.138852,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.140465,
+          "term_path_length": 1.067235,
           "feasible": false
         },
         {
@@ -5941,11 +5941,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 2404972,
-          "cost": 1.225288,
+          "cost": 1.219882,
           "term_coverage_loss": 0.245825,
-          "term_path_length": 2.713278,
           "term_action_complexity": 0.027027,
           "term_overlap_penalty": 0.533577,
+          "term_path_length": 2.713278,
           "feasible": true
         },
         {
@@ -5958,11 +5958,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 1773959,
-          "cost": 0.869652,
+          "cost": 0.864247,
           "term_coverage_loss": 0.443705,
-          "term_path_length": 1.0,
           "term_action_complexity": 0.027027,
           "term_overlap_penalty": 0.401806,
+          "term_path_length": 1.0,
           "feasible": false
         },
         {
@@ -5975,11 +5975,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 2090544,
-          "cost": 1.073934,
+          "cost": 1.068529,
           "term_coverage_loss": 0.344427,
-          "term_path_length": 1.931756,
           "term_action_complexity": 0.027027,
           "term_overlap_penalty": 0.481917,
+          "term_path_length": 1.931756,
           "feasible": false
         }
       ],
@@ -11940,11 +11940,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 490,
-          "cost": 0.335017,
+          "cost": 0.135017,
           "term_coverage_loss": 0.0,
-          "term_path_length": 0.0,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.450056,
+          "term_path_length": 0.0,
           "feasible": true
         },
         {
@@ -11957,11 +11957,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 490,
-          "cost": 9.750754,
+          "cost": 9.550754,
           "term_coverage_loss": 0.0,
-          "term_path_length": 31.385789,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.450056,
+          "term_path_length": 31.385789,
           "feasible": true
         }
       ],
@@ -12060,11 +12060,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 115,
-          "cost": 0.273333,
+          "cost": 0.073333,
           "term_coverage_loss": 0.0,
-          "term_path_length": 0.0,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.244444,
+          "term_path_length": 0.0,
           "feasible": true
         },
         {
@@ -12077,11 +12077,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 115,
-          "cost": 11.062282,
+          "cost": 10.862282,
           "term_coverage_loss": 0.0,
-          "term_path_length": 35.963164,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.244444,
+          "term_path_length": 35.963164,
           "feasible": true
         }
       ],
@@ -12165,9 +12165,14 @@
     "trajectory_route_length_semantics": "exported_waypoint_sequence_polyline",
     "trajectory_candidate_optimization": "multi_candidate_cost",
     "trajectory_candidate_types": "branch_sweep,contour_follow,area_sweep",
+    "candidate_cost_model": "normalized_length",
+    "execution_sweep_speed_mm_s": 50.0,
+    "execution_transfer_speed_mm_s": 120.0,
+    "execution_turn_time_s": 0.4,
+    "execution_contact_switch_time_s": 0.25,
     "candidate_cost_coverage_loss_weight": 1.0,
     "candidate_cost_path_length_weight": 0.3,
-    "candidate_cost_action_complexity_weight": 0.2,
+    "candidate_cost_action_complexity_weight": 0.0,
     "candidate_cost_overlap_penalty_weight": 0.3,
     "candidate_coverage_sacrifice_tolerance": 0.001
   },

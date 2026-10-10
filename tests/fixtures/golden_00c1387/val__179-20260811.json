@@ -541,16 +541,16 @@
           "pattern": "skeleton_traversal",
           "coverage_pixels": 831925,
           "coverage_ratio": 0.704052,
-          "length": 20555.943633,
+          "length": 10463.96644,
           "action_count": 96,
           "reposition_count": 1,
           "selected": true,
           "new_coverage_pixels": 831925,
-          "cost": 1.337898,
+          "cost": 0.753564,
           "term_coverage_loss": 0.295948,
-          "term_path_length": 2.609452,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.197049,
+          "term_path_length": 1.328337,
           "feasible": true
         },
         {
@@ -563,11 +563,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 809136,
-          "cost": 1.372702,
+          "cost": 1.363178,
           "term_coverage_loss": 0.315234,
-          "term_path_length": 3.02901,
           "term_action_complexity": 0.047619,
           "term_overlap_penalty": 0.464138,
+          "term_path_length": 3.02901,
           "feasible": false
         },
         {
@@ -580,11 +580,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 603782,
-          "cost": 0.71006,
+          "cost": 0.700537,
           "term_coverage_loss": 0.489024,
-          "term_path_length": 0.702712,
           "term_action_complexity": 0.047619,
           "term_overlap_penalty": 0.002331,
+          "term_path_length": 0.702712,
           "feasible": false
         },
         {
@@ -597,11 +597,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 705464,
-          "cost": 0.761457,
+          "cost": 0.751933,
           "term_coverage_loss": 0.402971,
-          "term_path_length": 1.100467,
           "term_action_complexity": 0.047619,
           "term_overlap_penalty": 0.062742,
+          "term_path_length": 1.100467,
           "feasible": false
         }
       ],
@@ -1187,11 +1187,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 14995,
-          "cost": 0.408647,
+          "cost": 0.341981,
           "term_coverage_loss": 0.296637,
-          "term_path_length": 0.0,
           "term_action_complexity": 0.333333,
           "term_overlap_penalty": 0.151146,
+          "term_path_length": 0.0,
           "feasible": false
         },
         {
@@ -1204,11 +1204,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 21319,
-          "cost": 1.46994,
+          "cost": 1.403273,
           "term_coverage_loss": 0.0,
-          "term_path_length": 4.324312,
           "term_action_complexity": 0.333333,
           "term_overlap_penalty": 0.353264,
+          "term_path_length": 4.324312,
           "feasible": true
         }
       ],
@@ -1496,11 +1496,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 11943,
-          "cost": 0.299212,
+          "cost": 0.199212,
           "term_coverage_loss": 0.135442,
-          "term_path_length": 0.0,
           "term_action_complexity": 0.5,
           "term_overlap_penalty": 0.212567,
+          "term_path_length": 0.0,
           "feasible": false
         },
         {
@@ -1513,11 +1513,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 13814,
-          "cost": 1.85956,
+          "cost": 1.75956,
           "term_coverage_loss": 0.0,
-          "term_path_length": 5.518933,
           "term_action_complexity": 0.5,
           "term_overlap_penalty": 0.346269,
+          "term_path_length": 5.518933,
           "feasible": true
         }
       ],
@@ -1713,11 +1713,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 4090,
-          "cost": 0.287275,
+          "cost": 0.087275,
           "term_coverage_loss": 0.0,
-          "term_path_length": 0.0,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.290915,
+          "term_path_length": 0.0,
           "feasible": true
         },
         {
@@ -1730,11 +1730,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 4090,
-          "cost": 3.187765,
+          "cost": 2.987765,
           "term_coverage_loss": 0.0,
-          "term_path_length": 9.668302,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.290915,
+          "term_path_length": 9.668302,
           "feasible": true
         }
       ],
@@ -1833,11 +1833,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 702,
-          "cost": 0.339482,
+          "cost": 0.139482,
           "term_coverage_loss": 0.0,
-          "term_path_length": 0.0,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.464939,
+          "term_path_length": 0.0,
           "feasible": true
         },
         {
@@ -1850,11 +1850,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 702,
-          "cost": 7.489424,
+          "cost": 7.289424,
           "term_coverage_loss": 0.0,
-          "term_path_length": 23.833142,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.464939,
+          "term_path_length": 23.833142,
           "feasible": true
         }
       ],
@@ -1953,11 +1953,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 55,
-          "cost": 0.346429,
+          "cost": 0.146429,
           "term_coverage_loss": 0.0,
-          "term_path_length": 0.0,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.488095,
+          "term_path_length": 0.0,
           "feasible": true
         },
         {
@@ -1970,11 +1970,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 55,
-          "cost": 10.127084,
+          "cost": 9.927084,
           "term_coverage_loss": 0.0,
-          "term_path_length": 32.602185,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.488095,
+          "term_path_length": 32.602185,
           "feasible": true
         }
       ],
@@ -2073,11 +2073,11 @@
           "reposition_count": 0,
           "selected": true,
           "new_coverage_pixels": 469,
-          "cost": 0.286818,
+          "cost": 0.086818,
           "term_coverage_loss": 0.0,
-          "term_path_length": 0.0,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.289394,
+          "term_path_length": 0.0,
           "feasible": true
         },
         {
@@ -2090,11 +2090,11 @@
           "reposition_count": 0,
           "selected": false,
           "new_coverage_pixels": 469,
-          "cost": 8.804153,
+          "cost": 8.604153,
           "term_coverage_loss": 0.0,
-          "term_path_length": 28.391115,
           "term_action_complexity": 1.0,
           "term_overlap_penalty": 0.289394,
+          "term_path_length": 28.391115,
           "feasible": true
         }
       ],
@@ -2574,9 +2574,14 @@
     "trajectory_route_length_semantics": "exported_waypoint_sequence_polyline",
     "trajectory_candidate_optimization": "multi_candidate_cost",
     "trajectory_candidate_types": "branch_sweep,contour_follow,area_sweep",
+    "candidate_cost_model": "normalized_length",
+    "execution_sweep_speed_mm_s": 50.0,
+    "execution_transfer_speed_mm_s": 120.0,
+    "execution_turn_time_s": 0.4,
+    "execution_contact_switch_time_s": 0.25,
     "candidate_cost_coverage_loss_weight": 1.0,
     "candidate_cost_path_length_weight": 0.3,
-    "candidate_cost_action_complexity_weight": 0.2,
+    "candidate_cost_action_complexity_weight": 0.0,
     "candidate_cost_overlap_penalty_weight": 0.3,
     "candidate_coverage_sacrifice_tolerance": 0.001
   },

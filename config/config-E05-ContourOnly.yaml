@@ -1,0 +1,21 @@
+# E05 — contour-only single-primitive arm (plan I0).
+#
+# The plan's I0 baseline family needs arms where exactly one primitive family
+# is available; E01 (skeleton only) is already archived, so this run adds the
+# contour-following arm. The skeleton family is switched off with the new
+# candidate_skeleton_enabled knob; targets whose geometry admits no contour
+# candidate fall back to the skeleton traversal, which the planner already
+# handles when the candidate pool is empty.
+extends: base.yaml
+title: Contour-only baseline (single-primitive arm of I0)
+hypothesis: >
+  Contour following recovers compact-stain coverage that the skeleton baseline
+  loses, but forcing it on every target should lose the coverage and length
+  advantages the skeleton has on thin or branched stains. Compared against E01
+  (skeleton only) and E00 (all families) this isolates what the multi-primitive
+  selection mechanism buys over any single fixed primitive.
+parent: E00
+settings:
+  candidate_skeleton_enabled: false
+  candidate_lawnmower_enabled: false
+  candidate_spiral_enabled: false

@@ -122,8 +122,8 @@ def test_golden_full_geometry_matches(pick):
     assert int(geometry["instance_count"]) == int(fixture["instance_count"])
 
     # Compare the FULL top-level structure, not just instances: every
-    # aggregate field (counts, bbox, route sums, status histograms, the
-    # settings echo) must survive the extraction untouched.
+    # aggregate field (counts, bbox, route sums, status histograms) must
+    # survive the extraction untouched.
     produced = {
         key: value
         for key, value in _clean(geometry).items()
@@ -137,7 +137,18 @@ def test_golden_full_geometry_matches(pick):
         if key not in _FIXTURE_ONLY_KEYS
     }
 
+    # The settings echo is handled separately: it is additive by design (a
+    # new default-off knob extends the schema without changing behavior), so
+    # the fixture anchors the capture-time keys and their values only. Drift
+    # or removal of a capture-time field is still a failure; schema growth is
+    # not, because behavior is anchored by the geometry comparison above and
+    # by the live-settings equality below.
+    echo_produced = produced.pop(_SETTINGS_ECHO_KEY)
+    echo_expected = expected.pop(_SETTINGS_ECHO_KEY)
+
     assert set(produced) == set(expected)
     assert produced == expected
+    assert set(echo_expected) <= set(echo_produced)
+    assert all(echo_produced[key] == echo_expected[key] for key in echo_expected)
     # The settings echo must equal the live resolved settings exactly.
-    assert produced[_SETTINGS_ECHO_KEY] == _clean(settings.as_dict())
+    assert echo_produced == _clean(settings.as_dict())

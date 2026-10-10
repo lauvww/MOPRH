@@ -19,6 +19,35 @@ import numpy as np
 from .settings import ActionPointSettings
 
 
+def dropped_subthreshold_components(
+    region_mask: np.ndarray,
+    settings: ActionPointSettings,
+) -> List[int]:
+    """Areas of mask components below the actionable threshold.
+
+    The planner never turns these into targets -- at the tool scale they
+    cannot carry an independent action -- but the plan's acceptance
+    threshold must sit above the largest such residual in every scenario
+    (``T_e > F_max``), so their sizes are recorded instead of silently
+    discarded. The threshold is the same ``route_min_component_pixels``
+    the target builder uses, so there is one definition of "too small to
+    act on".
+    """
+
+    binary = np.asarray(region_mask, dtype=np.uint8)
+    if not binary.any():
+        return []
+    label_count, _, stats, _ = cv2.connectedComponentsWithStats(
+        binary, connectivity=8
+    )
+    minimum_area = int(settings.route_min_component_pixels)
+    return [
+        int(stats[label, cv2.CC_STAT_AREA])
+        for label in range(1, label_count)
+        if int(stats[label, cv2.CC_STAT_AREA]) < minimum_area
+    ]
+
+
 def _route_source_components(
     region_mask: np.ndarray,
     settings: ActionPointSettings,

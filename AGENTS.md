@@ -18,19 +18,16 @@ PRISM 是一个**自包含**的清洁机器人轨迹规划算法仓库，是硕�
 
 1. **PRISM 绝不 import 或引用 Ground_SAM 任何代码或运行时数据。** 只允许依赖 `numpy / opencv-contrib-python / scikit-image / PyYAML / Pillow`（见 `requirements.txt`；scikit-image 是骨架后端必需项）。校验：在 `sys.path` 不含 Ground_SAM 仓根时 `import PRISM.utils.export` 必须成功。
 2. **算法包 `utils/` 内部一律相对 import**（`from .workspace import ...`），对外命名空间是 `PRISM.utils`。
-3. PRISM **不做**：检测/分割模型、训练、mask 评估口径、`draft ∩ allowed_region` 相交、3D/深度/标定转换、真实机械臂接入。这些属于 Ground_SAM 或上层任务规划。
-4. PRISM 收到的 mask 已经是上游相交后的最终 mask；PRISM 从不知道原始 draft、allowed_region 路由原因等上游信息。
+3. PRISM **不做**：检测/分割模型、训练、mask 评估口径、`draft ∩ allowed_region` 相交。这些属于 Ground_SAM 或上层任务规划。机械臂、盆体几何、像素→机器人坐标转换与 CoppeliaSim 仿真接入不在本仓，由下游 Coppeliasim_VLA 承担；PRISM 只交付路线与统一动作表示，两边只交换数据（路线 dict / 执行日志 / 残留 mask）。PRISM 的 `system/` 可含 2D 几何去污模型（像素足迹扣除），仅用于 CoppeliaSim 接入前的闭环机制原型，不作为正式实验结果。
+4. **运行时契约**：真实工作条件下 PRISM 的规划输入只有最终 mask + 工具标定，规划器从不知道原始 draft、allowed_region 及路由原因。这是接口契约，不是开发期禁令：开发期审计与离线评价（GT 覆盖率、外溢、最终残留、验收统计）允许查看和使用上游信息，但必须以只读数据副本进入（`data/` 下独立目录，provenance 记逐文件 sha256），用途仅限审计与指标复算，不得进入规划路径——选择算法永远只认输入 mask 的几何。
 
 ## 三条工程纪律（防止把 Ground_SAM 的病带过来）
 
 1. **只有一个 runner。** 入口永远是 `main.py`（`run` / `compare` 两个 mode）。新增 baseline = 新增一份 `config/config-<id>-*.yaml`，或 compare 时多传一个 id。**不新增脚本、不建实验目录、不复制 runner。**
-2. **实验即数据，差异只能是 settings 覆盖。** 每个 baseline 一份配置，`extends: base.yaml`，只写与默认不同的 `settings` 键。**禁止为某个 baseline 在算法里写 `if/else` 分支或规则路由**（例如 `if area > threshold: spiral`）。如果一个 baseline 必须改代码才能表达，说明算法缺一个旋钮——把它加成 `ActionPointSettings` 字段，并在下面的“例外清单”登记，而不是写第二条代码路径。
-3. **程序只计算、只落数字，不产判决。** 程序不输出 go/no-go、不盖 pass/fail/WARN。一次 run 是否算数由分析者（agent/人）读产物决定。跑不动的输入直接报错（路径不存在、配置解析失败、哈希不符）——这是错误，不是判决。`compare` 只出点估计与差值表，不盖戳。
+2. **实验即数据，差异只能是 settings 覆盖。** 每个 baseline 一份配置，`extends: base.yaml`，只写与默认不同的 `settings` 键（dataset 层覆盖如 `path`/`splits` 同理，须在配置注释与 provenance 留痕）。**禁止为某个 baseline 在算法里写 `if/else` 分支或规则路由**（例如 `if area > threshold: spiral`）。无法用配置表达的 baseline，只能通过两种方式实现并登记：给算法加一个 `ActionPointSettings` 旋钮（默认值保持旧行为），或在 `system/baselines/` 实现为外部基线适配器。登记簿见 `docs/baselines.md`，不在此文件展开。
+3. **程序只计算、只落数字，不产判决。** 程序不输出 go/no-go、不盖 pass/fail/WARN。一次 run 是否算数由分析者（agent/人）读产物决定。跑不动的输入直接报错（路径不存在、配置解析失败、哈希不符）——这是错误，不是判决。`compare` 出点估计、配对差值与按独立场景分组重采样的区间估计，不盖戳。
    - 注意区分：`selection` 里的**覆盖硬闸**是算法的一部分（方法机制），不是 run 级判决，保留。
-
-### 例外清单（必须改代码才能表达的 baseline）
-
-（暂无。新增时在此登记：baseline id、为什么不能用 settings 旋钮表达、改了哪些代码。）
+   - 同类区分：验收通过率、错误完成率等计划 6.1 指标是**按预注册阈值计算的指标列**（数字），不是 run 级判决，允许落盘；解释权在分析者。
 
 ## 目录结构
 
@@ -38,9 +35,18 @@ PRISM 是一个**自包含**的清洁机器人轨迹规划算法仓库，是硕�
 config/          声明层（git 跟踪，唯一事实来源）
   base.yaml                 共享默认 settings + dataset
   config-Exx-*.yaml         一个 baseline 一份自包含配置
-data/            重资产层（不进 git）；输入 mask 副本，data/mask_<上游实验名>/
+data/            重资产层（不进 git）；输入 mask 副本，data/mask_<上游实验名>/；
+                 允许清洁区域只读副本 data/allowed_region_<来源>/（X4 输入与
+                 评价层外溢口径用，不进规划路径）；离线审计产物（如
+                 scene_groups.json 场景分组）随数据集落盘、自带 provenance
+                 （方法/阈值/来源 sha256），仅用于评价与统计
 utils/           算法包（十模块，单向依赖，PRISM.utils.*）
 runtime/         薄编排层：config_loader / runner / compare（不含规划逻辑）
+system/          执行系统层（计划书 2.1-2.3）：统一动作表示与展开、冻结执行
+                 成本模型消费、2D 去污模型（闭环机制原型）、状态账本、反馈
+                 修正、独立评价器、外部基线适配（I4/X1-X4 在此实现，utils/
+                 零改动）。只 import PRISM.utils，反向不依赖；不含规划逻辑副本。
+                 机械臂/盆面几何/CoppeliaSim 接入在外层 Coppeliasim_VLA
 main.py          唯一入口：run | compare
 results/<exp>/runs/<run_id>/   记录层，4 产物（不进 git）
   config.yaml  provenance.json  per_image.csv  summary.json
@@ -49,7 +55,7 @@ tests/           契约黄金基线 + 单元测试
 docs/            方法章素材、口径说明（论文正文留 Ground_SAM/docx）
 ```
 
-顶层五类：声明 `config/`、数据 `data/`、代码 `utils/`+`runtime/`、产物 `results/`、日志 `logs/`。
+顶层五类：声明 `config/`、数据 `data/`、代码 `utils/`+`runtime/`+`system/`、产物 `results/`、日志 `logs/`。
 
 ## 算法包十模块（单向依赖，无环）
 
@@ -78,7 +84,9 @@ primitives 被 candidates/selection/planner 共用（export 不 import primitive
 
 ## 与 Ground_SAM 的接口
 
-Ground_SAM 做完 `draft ∩ allowed_region` 得到最终 mask → 调 `PRISM.utils.export`（返回内存 dict：instances/bbox/action_points/原语/审计）→ Ground_SAM 把 dict 填进自己的生产 VLA JSON、补上游审计字段、落盘。PRISM 只交几何、不碰磁盘、不知道上游。
+Ground_SAM 做完 `draft ∩ allowed_region` 得到最终 mask → 调 `PRISM.utils.export`（返回内存 dict：instances/bbox/action_points/原语/审计）→ Ground_SAM 把 dict 填进自己的生产 VLA JSON、补上游审计字段、落盘。PRISM 只交几何、不碰磁盘、运行时不知道上游。开发期审计与离线评价例外：允许以只读副本形式引入上游产物（最终 mask、人工 GT、由 allowed_region 派生的评价区域），provenance 记逐文件 sha256，用途仅限审计与指标复算，不进规划路径。
+
+与 Coppeliasim_VLA 的接口：PRISM 输出路线 dict → Coppeliasim_VLA 做盆面映射、机械臂执行与 CoppeliaSim 仿真 → 回传执行日志与残留 mask → PRISM 的 `system/` 层按残留规划后续动作。两边只交换数据，PRISM 不含仿真与机械臂代码。
 
 ## 产物口径定义（reader 必读）
 
@@ -88,4 +96,4 @@ Ground_SAM 做完 `draft ∩ allowed_region` 得到最终 mask → 调 `PRISM.ut
 
 ## 评估口径
 
-PRISM 报告覆盖率、动作点数、执行长度、重定位次数、候选选择分布等**度量**，不定义业务容差、不做 pass/fail。覆盖率是“工具足迹 ∩ 脏污”的比例，是度量不是达标线。
+PRISM 报告覆盖率、动作点数、执行长度、重定位次数、候选选择分布等**度量**，不定义业务容差、不做 pass/fail。覆盖率是“工具足迹 ∩ 脏污”的比例，是度量不是达标线。开发期可用只读 GT 副本做离线几何评价（GT 覆盖率、外溢、最终残留比例，计划 6.3），与生产运行口径分开记录、不相混。

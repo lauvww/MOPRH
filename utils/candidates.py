@@ -42,6 +42,7 @@ from .workspace import (
     disk_structuring_element,
     local_tool_coverage,
     polyline_length,
+    polyline_turn_count,
 )
 
 
@@ -60,6 +61,15 @@ class TrajectoryCandidate:
     path_length_px: float = 0.0
     action_count: int = 0
     reposition_count: int = 0
+    # Execution-cost breakdown of ``path_polylines``: the sweep passes, the
+    # straight transfers between them, the heading changes the controller
+    # pays for, and the contact engagements (one per pass). The unified
+    # execution cost model turns these four numbers into predicted time;
+    # ``path_length_px`` alone cannot separate them.
+    sweep_length_px: float = 0.0
+    transfer_length_px: float = 0.0
+    turn_count: int = 0
+    contact_switch_count: int = 0
     selected: bool = False
 
     def candidate_row(self) -> Dict[str, object]:
@@ -77,6 +87,62 @@ class TrajectoryCandidate:
             "reposition_count": int(self.reposition_count),
             "selected": bool(self.selected),
         }
+
+
+def path_motion_breakdown(
+    polylines: Sequence[Sequence[Sequence[int]]],
+    *,
+    angle_threshold_deg: float = 30.0,
+    min_run_px: float = 0.0,
+) -> Tuple[float, float, int, int]:
+    """Split a candidate path into execution-cost components.
+
+    Returns ``(sweep_length_px, transfer_length_px, turn_count,
+    contact_switch_count)``. Each polyline is one sweep pass (one contact
+    engagement); the straight move from the end of one pass to the start of
+    the next is a transfer; heading changes inside a pass are turns. The
+    split is geometry-only and shared by every candidate family, so the
+    unified execution cost model sees the same motion vocabulary regardless
+    of which primitive produced the path.
+
+    ``min_run_px`` is the turn-measurement horizon (the tool radius): turns
+    are counted between runs of at least that length, so rasterization
+    jitter inside a pass is not billed as controller turns.
+    """
+
+    cleaned = [
+        [[int(point[0]), int(point[1])] for point in polyline]
+        for polyline in polylines
+        if len(polyline) >= 1
+    ]
+    if not cleaned:
+        return 0.0, 0.0, 0, 0
+    sweep_length = float(sum(polyline_length(polyline) for polyline in cleaned))
+    transfer_length = 0.0
+    for previous, following in zip(cleaned, cleaned[1:]):
+        if previous and following:
+            transfer_length += float(
+                math.hypot(
+                    float(following[0][0]) - float(previous[-1][0]),
+                    float(following[0][1]) - float(previous[-1][1]),
+                )
+            )
+    turn_count = int(
+        sum(
+            polyline_turn_count(
+                polyline,
+                angle_threshold_deg=angle_threshold_deg,
+                min_run_px=min_run_px,
+            )
+            for polyline in cleaned
+        )
+    )
+    return (
+        sweep_length,
+        transfer_length,
+        turn_count,
+        int(len(cleaned)),
+    )
 
 
 def center_workspace_mask(
@@ -244,6 +310,9 @@ def _candidate_from_path(
             "cleaning_primitive": dict(primitive),
         }
     ]
+    sweep_length_px, transfer_length_px, turn_count, contact_switch_count = (
+        path_motion_breakdown(polylines, min_run_px=radius_px)
+    )
     return TrajectoryCandidate(
         candidate_type=candidate_type,
         pattern=pattern,
@@ -256,6 +325,10 @@ def _candidate_from_path(
         path_length_px=float(polyline_length([p for poly in polylines for p in poly])),
         action_count=len(anchors),
         reposition_count=0,
+        sweep_length_px=sweep_length_px,
+        transfer_length_px=transfer_length_px,
+        turn_count=turn_count,
+        contact_switch_count=contact_switch_count,
     )
 
 

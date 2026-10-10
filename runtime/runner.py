@@ -32,6 +32,7 @@ from PIL import Image
 
 from PRISM.runtime.config_loader import resolve_experiment
 from PRISM.utils.planner import action_routes_for_mask
+from PRISM.utils.skeleton import dropped_subthreshold_components
 from PRISM.utils.workspace import local_tool_coverage
 
 
@@ -54,6 +55,26 @@ def _prism_commit(repo_root: Path) -> str:
         return out.stdout.strip() if out.returncode == 0 else "uninitialized"
     except (OSError, subprocess.SubprocessError):
         return "uninitialized"
+
+
+def _git_dirty(repo_root: Path) -> bool:
+    """Whether the working tree carried uncommitted changes at run time.
+
+    Recorded in provenance so a run can always be told apart from one made
+    on a clean tree: the commit hash alone does not describe code that was
+    never committed.
+    """
+
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo_root), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return bool(out.stdout.strip()) if out.returncode == 0 else False
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def _setup_logging(
@@ -173,6 +194,7 @@ def run_experiment(
     per_image: List[Dict[str, object]] = []
     input_hashes: Dict[str, str] = {}
     selection_counts: Dict[str, int] = {}
+    fallback_route_count = 0
     started = time.time()
 
     for index, (image_id, mask_path) in enumerate(masks, start=1):
@@ -182,10 +204,16 @@ def run_experiment(
             per_image.append(_empty_row(image_id))
             continue
 
+        image_started = time.perf_counter()
+        dropped_areas = dropped_subthreshold_components(binary, settings)
         routes = action_routes_for_mask(binary, settings)
+        plan_time_s = time.perf_counter() - image_started
         swept = np.zeros(binary.shape, dtype=bool)
         points = segments = breaks = 0
         exec_length = 0.0
+        sweep_length = transfer_length = 0.0
+        turn_count = switch_count = 0
+        predicted_time_s = 0.0
         for route in routes:
             sweep_segments = route.get("planned_sweep_segments", []) or []
             swept |= np.logical_and(
@@ -199,6 +227,30 @@ def run_experiment(
             # stops and starts again; it is NOT a tool-lift between targets.
             breaks += max(0, len(route_segments) - 1)
             exec_length += float(route.get("planned_path_length_px", 0.0) or 0.0)
+            breakdown = route.get("path_motion_breakdown") or {}
+            sweep_length += float(breakdown.get("sweep_length_px", 0.0) or 0.0)
+            transfer_length += float(breakdown.get("transfer_length_px", 0.0) or 0.0)
+            turn_count += int(breakdown.get("turn_count", 0) or 0)
+            switch_count += int(breakdown.get("contact_switch_count", 0) or 0)
+            predicted_time_s += float(
+                settings.execution_cost_model.time_s(
+                    sweep_length_px=float(breakdown.get("sweep_length_px", 0.0) or 0.0),
+                    transfer_length_px=float(
+                        breakdown.get("transfer_length_px", 0.0) or 0.0
+                    ),
+                    turn_count=int(breakdown.get("turn_count", 0) or 0),
+                    contact_switch_count=int(
+                        breakdown.get("contact_switch_count", 0) or 0
+                    ),
+                )
+            )
+            if route.get("empty_pool_fallback"):
+                # The candidate pool was empty and the skeleton traversal
+                # was exported by fallback. It is not a selection among
+                # candidates, so it is counted separately from the
+                # selection distribution (plan 6.2).
+                fallback_route_count += 1
+                continue
             selected = str(route.get("trajectory_primitive_type", "branch_sweep"))
             selection_counts[selected] = selection_counts.get(selected, 0) + 1
 
@@ -215,6 +267,14 @@ def run_experiment(
                 "covered_px": covered,
                 "coverage": round(covered / max(1, dirt), 6),
                 "execution_length_px": round(exec_length, 3),
+                "sweep_length_px": round(sweep_length, 3),
+                "transfer_length_px": round(transfer_length, 3),
+                "turn_count": turn_count,
+                "contact_switch_count": switch_count,
+                "predicted_execution_time_s": round(predicted_time_s, 6),
+                "plan_time_s": round(plan_time_s, 6),
+                "dropped_subthreshold_area_px": int(sum(dropped_areas)),
+                "dropped_subthreshold_component_count": int(len(dropped_areas)),
             }
         )
         if index % 10 == 0:
@@ -225,7 +285,7 @@ def run_experiment(
     per_image_path = run_dir / "per_image.csv"
     _write_per_image(per_image_path, per_image)
     summary_path = run_dir / "summary.json"
-    summary = _summary(experiment, per_image, selection_counts)
+    summary = _summary(experiment, per_image, selection_counts, fallback_route_count)
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2))
     config_path = run_dir / "config.yaml"
     config_path.write_text(_dump_resolved(experiment))
@@ -234,6 +294,7 @@ def run_experiment(
         "experiment": exp_id,
         "run_id": run_id,
         "prism_commit": _prism_commit(repo_root),
+        "prism_commit_dirty": _git_dirty(repo_root),
         "config_source": str(experiment.config_path),
         "dataset_path": str(experiment.dataset_path),
         "dataset_source": experiment.dataset_source,
@@ -263,6 +324,14 @@ def _empty_row(image_id: str) -> Dict[str, object]:
         "covered_px": 0,
         "coverage": 0.0,
         "execution_length_px": 0.0,
+        "sweep_length_px": 0.0,
+        "transfer_length_px": 0.0,
+        "turn_count": 0,
+        "contact_switch_count": 0,
+        "predicted_execution_time_s": 0.0,
+        "plan_time_s": 0.0,
+        "dropped_subthreshold_area_px": 0,
+        "dropped_subthreshold_component_count": 0,
     }
 
 
@@ -276,6 +345,14 @@ _PER_IMAGE_FIELDS = [
     "covered_px",
     "coverage",
     "execution_length_px",
+    "sweep_length_px",
+    "transfer_length_px",
+    "turn_count",
+    "contact_switch_count",
+    "predicted_execution_time_s",
+    "plan_time_s",
+    "dropped_subthreshold_area_px",
+    "dropped_subthreshold_component_count",
 ]
 
 
@@ -286,7 +363,7 @@ def _write_per_image(path: Path, rows: List[Dict[str, object]]) -> None:
         writer.writerows(rows)
 
 
-def _summary(experiment, rows: List[Dict[str, object]], selection_counts) -> dict:
+def _summary(experiment, rows: List[Dict[str, object]], selection_counts, fallback_route_count: int = 0) -> dict:
     dirt = sum(int(r["dirt_px"]) for r in rows)
     covered = sum(int(r["covered_px"]) for r in rows)
     nonempty = [r for r in rows if int(r["dirt_px"]) > 0]
@@ -299,6 +376,27 @@ def _summary(experiment, rows: List[Dict[str, object]], selection_counts) -> dic
         "segments": sum(int(r["segments"]) for r in rows),
         "route_internal_breaks": sum(int(r["route_internal_breaks"]) for r in rows),
         "execution_length_px": round(sum(float(r["execution_length_px"]) for r in rows), 3),
+        "sweep_length_px": round(sum(float(r["sweep_length_px"]) for r in rows), 3),
+        "transfer_length_px": round(sum(float(r["transfer_length_px"]) for r in rows), 3),
+        "turn_count": sum(int(r["turn_count"]) for r in rows),
+        "contact_switch_count": sum(int(r["contact_switch_count"]) for r in rows),
+        "predicted_execution_time_s": round(
+            sum(float(r["predicted_execution_time_s"]) for r in rows), 6
+        ),
+        "plan_time_s": round(sum(float(r["plan_time_s"]) for r in rows), 6),
+        # Residual the planner cannot act on because it is below the tool
+        # scale. The plan's acceptance threshold must sit above the largest
+        # such residual across scenarios (T_e > F_max), so the corpus
+        # maximum is reported as a number, not as a verdict.
+        "dropped_subthreshold_area_px": sum(
+            int(r["dropped_subthreshold_area_px"]) for r in rows
+        ),
+        "max_dropped_subthreshold_area_px": max(
+            (int(r["dropped_subthreshold_area_px"]) for r in rows), default=0
+        ),
+        "dropped_subthreshold_component_count": sum(
+            int(r["dropped_subthreshold_component_count"]) for r in rows
+        ),
         "dirt_px": dirt,
         "covered_px": covered,
         "corpus_coverage": round(covered / max(1, dirt), 6),
@@ -307,6 +405,10 @@ def _summary(experiment, rows: List[Dict[str, object]], selection_counts) -> dic
             6,
         ),
         "selection_counts": selection_counts,
+        # Routes exported by the empty-pool skeleton fallback rather than by
+        # candidate selection. Reported separately so single-primitive arms
+        # (I0) are not misread as having selected the skeleton.
+        "empty_pool_fallback_routes": int(fallback_route_count),
     }
 
 

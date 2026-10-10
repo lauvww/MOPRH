@@ -66,12 +66,25 @@ class ActionPointSettings:
     trajectory_connection_cost_threshold: float = 0.75
     trajectory_merge_violation_weight: float = 8.0
     candidates_enabled: bool = True
+    candidate_skeleton_enabled: bool = True
     candidate_contour_enabled: bool = True
     candidate_lawnmower_enabled: bool = True
     candidate_spiral_enabled: bool = True
+    candidate_cost_model: str = "normalized_length"
+    execution_sweep_speed_mm_s: float = 50.0
+    execution_transfer_speed_mm_s: float = 120.0
+    execution_turn_time_s: float = 0.4
+    execution_contact_switch_time_s: float = 0.25
     candidate_cost_coverage_loss_weight: float = 1.0
     candidate_cost_path_length_weight: float = 0.3
-    candidate_cost_action_complexity_weight: float = 0.2
+    # Encoded action points are a representation-scale metric, not an
+    # execution-complexity driver (plan 2.1): the frozen controller cost
+    # prices sweep/transfer/turn/contact-switch time and has no point-count
+    # term, and point counts differ by encoding family rather than by
+    # execution difficulty. The term stays computed and audited; it just
+    # does not steer selection by default. Set it above zero to run the
+    # encoding-driven variant as an ablation.
+    candidate_cost_action_complexity_weight: float = 0.0
     candidate_cost_overlap_penalty_weight: float = 0.3
     candidate_coverage_sacrifice_tolerance: float = 0.001
 
@@ -99,6 +112,33 @@ class ActionPointSettings:
             path_length=float(self.candidate_cost_path_length_weight),
             action_complexity=float(self.candidate_cost_action_complexity_weight),
             overlap_penalty=float(self.candidate_cost_overlap_penalty_weight),
+        )
+
+    @property
+    def uses_execution_time_cost(self) -> bool:
+        """Whether candidate selection costs predicted execution time.
+
+        ``normalized_length`` keeps the legacy length-normalized term;
+        ``execution_time`` replaces it with the frozen controller-level cost
+        model (sweep/transfer/turn/contact-switch time). Coverage loss, the
+        coverage hard gate and the deterministic tie-break are identical in
+        both modes, so the two modes differ only in what "cheaper" means.
+        """
+
+        return str(self.candidate_cost_model) == "execution_time"
+
+    @property
+    def execution_cost_model(self):
+        """Frozen execution cost model shared with the ``system`` layer."""
+
+        from .weights import ExecutionCostModel
+
+        return ExecutionCostModel(
+            sweep_speed_mm_s=float(self.execution_sweep_speed_mm_s),
+            transfer_speed_mm_s=float(self.execution_transfer_speed_mm_s),
+            turn_time_s=float(self.execution_turn_time_s),
+            contact_switch_time_s=float(self.execution_contact_switch_time_s),
+            mm_per_px=float(self.deployment_mm_per_px),
         )
 
     @property
@@ -190,9 +230,24 @@ class ActionPointSettings:
                 "multi_candidate_cost" if self.candidates_enabled else "disabled"
             ),
             "trajectory_candidate_types": (
-                "branch_sweep,contour_follow,area_sweep"
+                ",".join(
+                    family
+                    for family, enabled in (
+                        ("branch_sweep", self.candidate_skeleton_enabled),
+                        ("contour_follow", self.candidate_contour_enabled),
+                        ("area_sweep", self.candidate_lawnmower_enabled or self.candidate_spiral_enabled),
+                    )
+                    if enabled
+                )
                 if self.candidates_enabled
                 else "branch_sweep"
+            ),
+            "candidate_cost_model": str(self.candidate_cost_model),
+            "execution_sweep_speed_mm_s": float(self.execution_sweep_speed_mm_s),
+            "execution_transfer_speed_mm_s": float(self.execution_transfer_speed_mm_s),
+            "execution_turn_time_s": float(self.execution_turn_time_s),
+            "execution_contact_switch_time_s": float(
+                self.execution_contact_switch_time_s
             ),
             "candidate_cost_coverage_loss_weight": float(
                 self.candidate_cost_weights.coverage_loss
@@ -367,6 +422,9 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
     candidates_enabled = _config_bool(
         config_get(config, "action_points.candidates_enabled", True), True
     )
+    candidate_skeleton_enabled = _config_bool(
+        config_get(config, "action_points.candidate_skeleton_enabled", True), True
+    )
     candidate_contour_enabled = _config_bool(
         config_get(config, "action_points.candidate_contour_enabled", True), True
     )
@@ -375,6 +433,48 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
     )
     candidate_spiral_enabled = _config_bool(
         config_get(config, "action_points.candidate_spiral_enabled", True), True
+    )
+    if candidates_enabled and not any(
+        (
+            candidate_skeleton_enabled,
+            candidate_contour_enabled,
+            candidate_lawnmower_enabled,
+            candidate_spiral_enabled,
+        )
+    ):
+        raise ValueError(
+            "action_points: every candidate family is disabled; enable at "
+            "least one of candidate_skeleton_enabled / candidate_contour_enabled "
+            "/ candidate_lawnmower_enabled / candidate_spiral_enabled, or set "
+            "candidates_enabled=false for the skeleton-only baseline"
+        )
+    candidate_cost_model = str(
+        config_get(config, "action_points.candidate_cost_model", "normalized_length")
+    )
+    if candidate_cost_model not in ("normalized_length", "execution_time"):
+        raise ValueError(
+            "action_points.candidate_cost_model must be 'normalized_length' "
+            f"or 'execution_time', got {candidate_cost_model!r}"
+        )
+    execution_sweep_speed_mm_s = _optional_float(
+        "action_points.execution_sweep_speed_mm_s",
+        50.0,
+        minimum=1e-6,
+    )
+    execution_transfer_speed_mm_s = _optional_float(
+        "action_points.execution_transfer_speed_mm_s",
+        120.0,
+        minimum=1e-6,
+    )
+    execution_turn_time_s = _optional_float(
+        "action_points.execution_turn_time_s",
+        0.4,
+        minimum=0.0,
+    )
+    execution_contact_switch_time_s = _optional_float(
+        "action_points.execution_contact_switch_time_s",
+        0.25,
+        minimum=0.0,
     )
     candidate_cost_coverage_loss_weight = _optional_float(
         "action_points.candidate_cost_coverage_loss_weight",
@@ -388,7 +488,9 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
     )
     candidate_cost_action_complexity_weight = _optional_float(
         "action_points.candidate_cost_action_complexity_weight",
-        0.2,
+        # The dataclass default is the single source of truth for this
+        # field's value; the resolver only supplies the validation clamp.
+        ActionPointSettings.candidate_cost_action_complexity_weight,
         minimum=0.0,
     )
     candidate_cost_overlap_penalty_weight = _optional_float(
@@ -428,9 +530,15 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
         trajectory_connection_cost_threshold=trajectory_connection_cost_threshold,
         trajectory_merge_violation_weight=trajectory_merge_violation_weight,
         candidates_enabled=candidates_enabled,
+        candidate_skeleton_enabled=candidate_skeleton_enabled,
         candidate_contour_enabled=candidate_contour_enabled,
         candidate_lawnmower_enabled=candidate_lawnmower_enabled,
         candidate_spiral_enabled=candidate_spiral_enabled,
+        candidate_cost_model=candidate_cost_model,
+        execution_sweep_speed_mm_s=execution_sweep_speed_mm_s,
+        execution_transfer_speed_mm_s=execution_transfer_speed_mm_s,
+        execution_turn_time_s=execution_turn_time_s,
+        execution_contact_switch_time_s=execution_contact_switch_time_s,
         candidate_cost_coverage_loss_weight=candidate_cost_coverage_loss_weight,
         candidate_cost_path_length_weight=candidate_cost_path_length_weight,
         candidate_cost_action_complexity_weight=candidate_cost_action_complexity_weight,
