@@ -45,7 +45,7 @@
 
 ---
 
-## 外部基线与共同评价器（system/ 层，计划 4.2 X1/X4 与 2.1/8.1）
+## 外部基线与共同评价器（system/ 层，计划 4.2 X1/X3/X4 与 2.1/8.1）
 
 ### X1：BCD 分解＋往复覆盖（system/baselines/bcd.py）
 
@@ -62,6 +62,22 @@
 - **实现**：固定水平方向栅格往复；扫线逐行裁剪到 Ω 的 run（非 bbox）；Ω 的首末行必扫（内部步进严格 = 间距）；工具半径/间距同样只从 settings 取。缺失区域 mask（8 张干净门图）返回 `[]` 不报错。
 - **实测**：Ω 覆盖 0.9515-0.9989（96 张 val 全扫，无一张低于 0.95）；足迹相对 Ω 外溢 6.7%-17.8%（工具圆盘边界悬空，扫线本身不越界）——按诚实属性交评价器计量；规划 0.01-0.15s/张。
 - **日期**：2026-10-09。
+
+### X3：Krupke ALENEX24 转向代价覆盖规划（system/baselines/krupke.py）
+
+- **地位**：计划 4.2 唯一"使用作者实现"的外部基线——Krupke 的 ALENEX24 近优覆盖管线（分数 LP + 原子条带匹配 + 环覆盖 + PCST 连接 + 整型化），作者代码在 `external_src/ALENEX24-partial-coverage-path-planning-main`，算法本体零改动。
+- **后端移植（不注册 Gurobi 许可的决定）**：gurobipy → scipy 内置 HiGHS（9 个建模文件改 import 指向兼容垫片 `scipy_model.py`，模型语义逐处保留，含 LNS）；blossomv → networkx 最小权完美匹配（语义对着他们自己的单测核实：最小权、必须完美、整数缩放）；pcst_fast 不需要（走移植后的 PCST MIP 精确路径）。全部改动与验证记录在外部树的 `PATCH_NOTES.md`；上游 8 个单测 7 过 + 1 xfail（**上游测试自身的目标断言 bug**，差恰好 π=忘记乘解的权重，已注释证明）。
+- **实例构造（适配层）**：mask → 工具直径（150px）栅格、4 邻接（同他们 RegularSquare）；脏污相交格强制覆盖，其余格免费可跳（transit 空间）。内部 touring 权重从**冻结执行成本模型**推导（一格行程=一次扫宽时间；π 航向变化=一次计费转向）——不是随手数字；对外数字一律由共同评价器重算。
+- **LNS 改进层默认关闭**（cc_opt_steps=0/t_opt_steps=0）：稀疏栅格实例上 650s→50s/张，核心算法不变；旋钮保留可开（消融用）。
+- **实测**（2026-10-10，val/001 全尺寸 4096×3072）：588 格/236 强制，49.7s 出 268-passage 闭环 tour；小实例 4 邻接/确定性/空输入/亚格脏污（照规划不丢弃）全部有测试钉住。
+- **日期**：2026-10-10。
+
+### 语料驱动器（system/corpus.py）
+
+- **定位**：外部基线的批量扫描入口（计划 6.1/6.3 的 X1/X3/X4 行）。PRISM 自己的臂永远走 `main.py run`（唯一 runner 不变）；外部规划器无法用配置表达，由此 system 层驱动器逐图"适配器规划 → 共同评价器打分"，**每个数字都出自 evaluate_routes**，驱动器不自己算分。
+- **产物**：`results/external_baselines/<method>/runs/<ts>/` 下 per_image.csv / summary.json / provenance.json，与 PRISM runner 同构（provenance 记逐输入 sha256 + settings 快照 + commit 脏状态；X1 的行带 scan_direction 审记、X4 对干净门图记 no_allowed_region 注记）。
+- **审计输入**：reference_root（Ω，外溢/参考覆盖）与 gt_root（人工 GT，GT 覆盖与漏清）为可选只读参数，由调用方传入，规划路径永不见。
+- **日期**：2026-10-10。
 
 ### 共同评价器（system/evaluate.py）
 
