@@ -148,6 +148,34 @@ def _grid_instance_from_mask(
     )
 
 
+def _canonical_closed_cycle(
+    centers: List[List[float]],
+) -> List[List[float]]:
+    """Pin the start vertex and direction of a closed tour polyline.
+
+    The solver's cycle is unique; only its exported representation varies
+    (upstream set iteration order). Rotating to the lexicographically
+    smallest vertex and orienting towards the smaller neighbour makes the
+    exported route deterministic without touching the solver.
+    """
+
+    cycle = [list(point) for point in centers]
+    if cycle and cycle[0] == cycle[-1]:
+        cycle = cycle[:-1]
+    if len(cycle) < 2:
+        return [list(point) for point in centers]
+    start = min(range(len(cycle)), key=lambda i: (cycle[i][0], cycle[i][1]))
+    rotated = cycle[start:] + cycle[:start]
+    # Two traversal directions exist; pick the one whose first step goes
+    # to the lexicographically smaller neighbour.
+    forward_next = rotated[1]
+    backward_next = rotated[-1]
+    if (backward_next[0], backward_next[1]) < (forward_next[0], forward_next[1]):
+        rotated = [rotated[0]] + list(reversed(rotated[1:]))
+    closed = rotated + [list(rotated[0])]
+    return closed
+
+
 def plan_krupke(
     mask: np.ndarray,
     settings: ActionPointSettings,
@@ -187,7 +215,11 @@ def plan_krupke(
     tour = solver(instance)
 
     # The closed cycle as one polyline through the visited cell centres,
-    # in image coordinates. Repeating the first vertex closes the loop.
+    # in image coordinates. The solver's cycle is unique but its exported
+    # representation (start vertex, traversal direction) follows Python
+    # set-iteration order upstream, which is address-dependent; the
+    # canonicalisation below pins both so repeated runs on the same mask
+    # export byte-identical routes.
     centers: List[List[float]] = []
     for passage in tour.passages:
         vertex = passage.v
@@ -199,8 +231,7 @@ def plan_krupke(
         )
     if len(centers) < 2:
         return []
-    if centers[0] != centers[-1]:
-        centers.append(list(centers[0]))
+    centers = _canonical_closed_cycle(centers)
 
     planned_sweep_segments = [{"action_points_xy": centers}]
     (

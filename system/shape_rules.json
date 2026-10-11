@@ -1,0 +1,32 @@
+{
+  "counts": {
+    "compact": {
+      "area": 4,
+      "contour": 151,
+      "skeleton": 437
+    },
+    "fragmented": {
+      "area": 0,
+      "contour": 9,
+      "skeleton": 0
+    },
+    "mixed": {
+      "area": 1,
+      "contour": 125,
+      "skeleton": 180
+    },
+    "thin": {
+      "area": 0,
+      "contour": 7,
+      "skeleton": 22
+    }
+  },
+  "derived_from": "E00-planned validation targets (cost competition winners)",
+  "families": {
+    "compact": "skeleton",
+    "fragmented": "contour",
+    "mixed": "skeleton",
+    "thin": "skeleton"
+  },
+  "split": "val"
+}
