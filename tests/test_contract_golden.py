@@ -20,6 +20,13 @@ production dataset switched to the post-intersection exported masks). The
 baseline pins the algorithm against its original capture inputs, so dataset
 swaps cannot move it; a deliberate re-baseline requires regenerating both the
 frozen masks and the geometry fixtures together and documenting the diff.
+
+Re-baseline history: the fixtures were regenerated once, on 2026-10-17, after
+the spiral accounting fix (``docs/spiral_accounting_fix_20261017.md``). The
+frozen masks and INDEX.json are untouched; 5 of the 12 fixtures are
+byte-identical and 7 changed because large compact targets are now served by
+one area sweep instead of many skeleton routes. The pre-fix fixtures are
+recoverable from git history (commit 5194f8f).
 """
 
 from __future__ import annotations

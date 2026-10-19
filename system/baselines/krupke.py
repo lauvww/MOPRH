@@ -33,9 +33,10 @@ tractability adaptation, not an algorithm change, and it is recorded in
 the exported route's ``cleaning_primitive`` audit block.
 
 The external tree lives outside this repository
-(``external_src/ALENEX24-partial-coverage-path-planning-main``); this
-adapter imports it lazily so the rest of ``system/`` works without it, and
-raises a clear error naming the expected location when it is missing.
+(``DevTools/ALENEX24-partial-coverage-path-planning-main`` next to the other
+locally installed toolchains); this adapter imports it lazily so the rest
+of ``system/`` works without it, and raises a clear error naming the
+expected location when it is missing.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ from PRISM.utils.settings import ActionPointSettings
 
 _EXTERNAL_ROOT = (
     Path(__file__).resolve().parents[3]
-    / "external_src"
+    / "DevTools"
     / "ALENEX24-partial-coverage-path-planning-main"
 )
 _EXTERNAL_SRC = _EXTERNAL_ROOT / "src"

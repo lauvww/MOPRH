@@ -281,6 +281,9 @@ def _candidate_from_path(
     ]
     if not polylines or not any(polylines):
         return None
+    # Anchors are snapped onto the region: the export contract requires every
+    # action point to lie inside the exported mask, and an anchor computed
+    # from primitive geometry can sit a pixel outside it.
     anchors = [_snap_into_mask(anchor, region_mask) for anchor in anchor_points]
     coverage = np.zeros((height, width), dtype=bool)
     footprint = np.zeros((height, width), dtype=bool)
@@ -291,7 +294,6 @@ def _candidate_from_path(
             continue
         footprint[by1:by2, bx1:bx2] |= local
     coverage = np.logical_and(footprint, region_mask)
-    anchors = [[int(p[0]), int(p[1])] for p in anchor_points]
     if not anchors:
         anchors = [list(polylines[0][0])]
     segments = [
@@ -396,6 +398,12 @@ def lawnmower_candidate(
             for strip in strips
         ],
         "strip_spacing_px": float(spacing_px),
+        # The tiling bands are equal divisions of the extent, so the realized
+        # spacing is the band width and only equals the configured spacing
+        # when the extent is an exact multiple of it. Recorded so an auditor
+        # reading the primitive is not told the passes sit `spacing_px` apart
+        # when they sit `band` apart.
+        "strip_spacing_actual_px": float(band),
         "tool_radius": float(radius_px),
         "sweep_axis": [
             float(long_axis[0]),
@@ -438,6 +446,14 @@ def spiral_candidate(
     overlap by the configured ratio. The primitive exports center, start
     radius, arm spacing and turn count; the executor regenerates the same
     spiral deterministically.
+
+    The workspace gates feasibility (no eroded center region, no spiral)
+    and sets the extent (its farthest pixel from the centroid). The sweep
+    itself is NOT clipped to the workspace: the accounting polyline is the
+    spiral, so what is costed, what is exported and what an executor
+    rebuilds from the primitive are the same motion. See
+    ``docs/spiral_accounting_fix_20261017.md`` for the bug the clipping
+    caused.
     """
 
     if not np.asarray(workspace, dtype=bool).any():
@@ -450,7 +466,15 @@ def spiral_candidate(
     arm_spacing = max(1.0, float(spacing_px))
     # The spiral runs to the workspace's farthest pixel, so the accounting
     # polyline and the geometry the executor regenerates from the primitive
-    # describe the same motion (an early exit would make the two diverge).
+    # describe the same motion. The invariant is structural: the walk below
+    # keeps EVERY sampled node the primitive regeneration would produce (no
+    # membership filter), so the two can only diverge if one of them exits
+    # early. Filtering nodes by workspace membership used to break it -- the
+    # surviving nodes were then resampled into straight chords across the
+    # gaps, and on real masks only ~9% of the nodes stayed inside the eroded
+    # workspace, so the exported sweep was a chord polygon covering half the
+    # dirt the exported spiral would. The workspace still gates feasibility
+    # (no workspace, no spiral) and sets the extent (its farthest pixel).
     max_radius = float(
         max(math.hypot(x - cx, y - cy) for x, y in zip(xs.tolist(), ys.tolist()))
     )
@@ -465,8 +489,6 @@ def spiral_candidate(
         theta += max(0.05, arm_spacing / max(1.0, 2.0 * radius)) * 2.0
         px, py = int(round(x)), int(round(y))
         if not (0 <= px < width and 0 <= py < height):
-            continue
-        if not workspace[py, px]:
             continue
         if points and points[-1] == [px, py]:
             continue

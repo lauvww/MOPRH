@@ -34,7 +34,7 @@ from PRISM.system.corpus import run_external_baseline
 
 def _write_mask(path: Path, array: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray((array * 255).astype(np.uint8), mode="L").save(path)
+    Image.fromarray((array * 255).astype(np.uint8)).save(path)
 
 
 def _blob_mask(size: int = 320, radius: int = 100) -> np.ndarray:

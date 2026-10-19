@@ -22,6 +22,7 @@ from PRISM.system.feedback import (
     loop_method_registry,
     run_loop,
 )
+from PRISM.system.feedback import _history_settings
 from PRISM.system.ledger import LoopState
 from PRISM.system.shape_rules import morphology_bucket
 from pathlib import Path
@@ -155,18 +156,36 @@ class TestLoopProtocol:
         assert result["rounds"] == 1
 
     def test_max_rounds_cap(self):
+        # The cap must actually BOUND the loop: with max_rounds=1 the task
+        # cannot reach its natural stop threshold (the core pass leaves
+        # residue), so the only way the loop can end is the cap itself.
+        # Asserting ``rounds <= 2`` on a task that stops at two rounds anyway
+        # passed even with the cap deleted, which is why this is a
+        # counterfactual rather than a bound.
         mask = _disk_mask((900, 900), (450, 450), 200)
-        method = LoopMethod("capped", max_rounds=2)
-        result = run_loop(
+        uncapped = run_loop(
             mask,
             _settings(),
-            method,
+            LoopMethod("uncapped", max_rounds=6),
             PRIMARY_DECON_MODEL,
             budget_s=1e9,
             stop_px=15000.0,
             accept_px=15000.0,
         )
-        assert result["rounds"] <= 2
+        assert uncapped["rounds"] >= 2  # the task needs more than one round
+        capped = run_loop(
+            mask,
+            _settings(),
+            LoopMethod("capped", max_rounds=1),
+            PRIMARY_DECON_MODEL,
+            budget_s=1e9,
+            stop_px=15000.0,
+            accept_px=15000.0,
+        )
+        assert capped["rounds"] == 1
+        assert capped["stop_reason"] == "max_rounds"
+        assert capped["final_true_residual_px"] > 0.0
+        assert capped["accepted"] is False
 
     def test_one_shot_method_runs_exactly_one_round(self):
         mask = _disk_mask((900, 900), (450, 450), 200)
@@ -196,6 +215,11 @@ class TestLoopProtocol:
         )
         assert result["rounds"] == 0
         assert result["accepted"] is True
+        assert result["stop_reason"] == "residual_empty"
+
+    def test_loop_state_rejects_non_2d_mask(self):
+        with pytest.raises(ValueError):
+            LoopState(np.zeros((4, 4, 4), dtype=bool))
 
 
 class TestLoopAblations:
@@ -323,6 +347,30 @@ class TestLedgerAndRules:
         )
         assert split_ids == [ids[0], ids[0]]  # split keeps the parent's history
 
+    def test_target_ids_survive_residual_merge(self):
+        state = LoopState(np.zeros((600, 600), dtype=bool))
+        left = np.zeros((600, 600), dtype=bool)
+        left[100:300, 100:300] = True
+        right = np.zeros((600, 600), dtype=bool)
+        right[300:500, 300:500] = True
+        merged = np.zeros((600, 600), dtype=bool)
+        merged[100:500, 100:500] = True
+        ids = state.register_round_targets(
+            0,
+            [left, right],
+            [
+                {"route": {}, "region_dirty_before_px": float(left.sum())},
+                {"route": {}, "region_dirty_before_px": float(right.sum())},
+            ],
+        )
+        merged_ids = state.register_round_targets(
+            1, [merged], [{"route": {}, "region_dirty_before_px": float(merged.sum())}]
+        )
+        # The merged region inherits the parent it overlaps most (the left
+        # target is the larger one here), so its history is not lost.
+        assert merged_ids == [ids[0]]
+        assert len(state.targets) == 2
+
     def test_morphology_buckets(self):
         blob = _disk_mask((400, 400), (200, 200), 100)
         assert morphology_bucket(blob) == "compact"
@@ -437,6 +485,46 @@ class TestPerturbationInterruption:
         assert base["execution_failure"] is False
         assert base["interrupted_rounds"] == 0
 
+    def test_route_with_no_time_left_is_not_executed(self):
+        # Two identical components plan identical routes with identical
+        # predicted times, so a 0.5 execution fraction leaves a budget that
+        # covers the first route exactly and nothing of the second. The
+        # second route must be recorded as not_executed -- and, crucially,
+        # must leave NO history evidence, so a family is never disabled
+        # because of dirt it was never given the chance to clean.
+        mask = np.zeros((1200, 1200), dtype=bool)
+        mask |= _disk_mask((1200, 1200), (300, 300), 200)
+        mask |= _disk_mask((1200, 1200), (900, 900), 200)
+        result = run_loop(
+            mask,
+            _settings(),
+            loop_method_registry()["I2"],
+            PRIMARY_DECON_MODEL,
+            budget_s=1e9,
+            stop_px=15000.0,
+            accept_px=15000.0,
+            execution_fraction=0.5,
+        )
+        assert result["execution_failure"] is True
+        targets = result["_state"].targets
+        entries = [
+            entry
+            for target in targets.values()
+            for entry in target.entries
+            if entry.get("round_index") == 0
+        ]
+        assert len(entries) == 1  # the skipped route left no evidence
+        assert entries[0]["execution_status"] == "completed"
+        # Only one target acted in round 0 (later rounds may register the
+        # second component, which is exactly the recovery the scenario is
+        # about).
+        acted_in_round_zero = [
+            target
+            for target in targets.values()
+            if any(entry.get("round_index") == 0 for entry in target.entries)
+        ]
+        assert len(acted_in_round_zero) == 1
+
 
 class TestHistoryMechanism:
     """The effect-history must actually collect evidence and disable."""
@@ -465,6 +553,8 @@ class TestHistoryMechanism:
         assert disabled == ["contour_follow"]
         assert adjusted.candidate_contour_enabled is False
         assert adjusted.candidate_lawnmower_enabled is True  # area untouched
+        # The skeleton family is the substrate and is never disableable.
+        assert adjusted.candidate_skeleton_enabled is True
 
     def test_history_below_floor_does_not_disable(self):
         from PRISM.system.feedback import _history_settings
@@ -535,4 +625,57 @@ class TestHistoryMechanism:
         assert disabled == ["area_sweep"]
         assert adjusted.candidate_lawnmower_enabled is False
         assert adjusted.candidate_spiral_enabled is False
+        assert adjusted.candidate_contour_enabled is True
+        assert adjusted.candidate_skeleton_enabled is True
+
+    def test_history_uses_the_median_over_multiple_targets(self):
+        # Effectiveness is the MEDIAN dirty share over the family's targets,
+        # not the mean: one catastrophic target must not disable a family
+        # that worked everywhere else.
+        state = LoopState(_disk_mask((600, 600), (300, 300), 200))
+        regions = []
+        for index in range(3):
+            region = np.zeros((600, 600), dtype=bool)
+            region[100 + 120 * index : 200 + 120 * index, 100:500] = True
+            regions.append(region)
+        shares = (0.05, 0.05, 0.95)  # median 0.05 -> keep the family
+        state.register_round_targets(
+            0,
+            regions,
+            [
+                {
+                    "route": {"trajectory_primitive_type": "contour_follow"},
+                    "primitive": "contour_follow",
+                    "execution_status": "completed",
+                    "region_dirty_before_px": 1000.0,
+                    "region_dirty_after_px": 1000.0 * share,
+                }
+                for share in shares
+            ],
+        )
+        adjusted, disabled = _history_settings(state, _settings(), 0)
+        assert disabled == []
+        assert adjusted.candidate_contour_enabled is True
+
+    def test_history_skips_targets_with_no_prior_dirt(self):
+        # A target that was already clean before the round has no evidence
+        # to give (before <= 0): it must be skipped, not counted as a 0/0.
+        state = LoopState(_disk_mask((400, 400), (200, 200), 100))
+        region = np.zeros((400, 400), dtype=bool)
+        region[100:300, 100:300] = True
+        state.register_round_targets(
+            0,
+            [region],
+            [
+                {
+                    "route": {"trajectory_primitive_type": "contour_follow"},
+                    "primitive": "contour_follow",
+                    "execution_status": "completed",
+                    "region_dirty_before_px": 0.0,
+                    "region_dirty_after_px": 0.0,
+                }
+            ],
+        )
+        adjusted, disabled = _history_settings(state, _settings(), 0)
+        assert disabled == []
         assert adjusted.candidate_contour_enabled is True

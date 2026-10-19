@@ -113,21 +113,27 @@ def settings_for_source(source: str) -> ActionPointSettings:
     raise ValueError(f"unknown settings source {source!r}")
 
 
-def _e00_budget_table() -> Dict[str, float]:
+def _e00_budget_table(per_image_path: Optional[Path] = None) -> Dict[str, float]:
     """Per-image budget = multiplier x E00 one-shot predicted time.
 
     Keyed by the image file stem (the E00 rows carry split-prefixed ids
     such as ``val/001-20260526``).
+
+    ``per_image_path`` injects a different source table (tests); the default
+    is the frozen E00 run the protocol is anchored to.
     """
 
-    per_image = (
-        _REPO_ROOT
-        / "results"
-        / "E00"
-        / "runs"
-        / _E00_RUN_FOR_BUDGET
-        / "per_image.csv"
-    )
+    if per_image_path is not None:
+        per_image = Path(per_image_path)
+    else:
+        per_image = (
+            _REPO_ROOT
+            / "results"
+            / "E00"
+            / "runs"
+            / _E00_RUN_FOR_BUDGET
+            / "per_image.csv"
+        )
     budgets: Dict[str, float] = {}
     with per_image.open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
@@ -172,6 +178,8 @@ def run_loop_corpus(
     splits: str = "val,test",
     tag: Optional[str] = None,
     execution_fraction: float = 1.0,
+    budget_table: Optional[Dict[str, float]] = None,
+    results_root: Optional[Path] = None,
 ) -> Path:
     """Sweep one closed-loop arm over the corpus and write its artifacts."""
 
@@ -184,7 +192,9 @@ def run_loop_corpus(
     decon_model = decon or PRIMARY_DECON_MODEL
     dataset_root = Path(mask_root) if mask_root else _REPO_ROOT / "data" / "mask_64B"
     settings = settings_for_source(method.settings_source)
-    budgets = _e00_budget_table()
+    # ``budget_table`` injects a source table (tests); the default is the
+    # frozen E00 one-shot run the protocol anchors to.
+    budgets = budget_table if budget_table is not None else _e00_budget_table()
 
     ts_px = ACCEPT_THRESHOLD_PX  # Ts = Te: stop as soon as acceptance would pass
     te_px = ACCEPT_THRESHOLD_PX
@@ -193,7 +203,15 @@ def run_loop_corpus(
 
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     method_dir = method_name if not tag else f"{method_name}-{tag}"
-    run_dir = _REPO_ROOT / "results" / "loop" / method_dir / "runs" / run_id
+    # ``results_root`` injects a different results tree (tests); the default
+    # is the repository's own results directory.
+    run_dir = (
+        (Path(results_root) if results_root is not None else _REPO_ROOT / "results")
+        / "loop"
+        / method_dir
+        / "runs"
+        / run_id
+    )
     run_dir.mkdir(parents=True, exist_ok=False)
 
     dataset_hashes: Dict[str, str] = {}
@@ -416,6 +434,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--mask-root", default=None)
     parser.add_argument("--gt-root", default=None)
     parser.add_argument(
+        "--budget-table",
+        default=None,
+        type=Path,
+        help="override the E00 one-shot budget source (debug)",
+    )
+    parser.add_argument(
+        "--results-root",
+        default=None,
+        type=Path,
+        help="override the results tree (debug)",
+    )
+    parser.add_argument(
         "--decon",
         choices=["primary", "sensitivity"],
         default="primary",
@@ -454,6 +484,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         splits=args.splits,
         tag=(args.tag if args.tag else ("perturb" if args.execution_fraction < 1.0 else None)),
         execution_fraction=args.execution_fraction,
+        budget_table=(
+            _e00_budget_table(args.budget_table) if args.budget_table else None
+        ),
+        results_root=args.results_root,
     )
     print(run_dir)
     return 0

@@ -31,7 +31,7 @@ four components, so ordering never double-counts simultaneous motion.
 from __future__ import annotations
 
 import math
-from typing import List
+from typing import Dict, List
 
 from PRISM.utils.workspace import polyline_length, polyline_turn_count
 

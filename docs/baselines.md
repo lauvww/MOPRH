@@ -65,7 +65,7 @@
 
 ### X3：Krupke ALENEX24 转向代价覆盖规划（system/baselines/krupke.py）
 
-- **地位**：计划 4.2 唯一"使用作者实现"的外部基线——Krupke 的 ALENEX24 近优覆盖管线（分数 LP + 原子条带匹配 + 环覆盖 + PCST 连接 + 整型化），作者代码在 `external_src/ALENEX24-partial-coverage-path-planning-main`，算法本体零改动。
+- **地位**：计划 4.2 唯一"使用作者实现"的外部基线——Krupke 的 ALENEX24 近优覆盖管线（分数 LP + 原子条带匹配 + 环覆盖 + PCST 连接 + 整型化），作者代码在 `DevTools/ALENEX24-partial-coverage-path-planning-main`（workspace 级工具目录，与 miniconda/node 并列，不在 PRISM 仓内），算法本体零改动。
 - **后端移植（不注册 Gurobi 许可的决定）**：gurobipy → scipy 内置 HiGHS（9 个建模文件改 import 指向兼容垫片 `scipy_model.py`，模型语义逐处保留，含 LNS）；blossomv → networkx 最小权完美匹配（语义对着他们自己的单测核实：最小权、必须完美、整数缩放）；pcst_fast 不需要（走移植后的 PCST MIP 精确路径）。全部改动与验证记录在外部树的 `PATCH_NOTES.md`；上游 8 个单测 7 过 + 1 xfail（**上游测试自身的目标断言 bug**，差恰好 π=忘记乘解的权重，已注释证明）。
 - **实例构造（适配层）**：mask → 工具直径（150px）栅格、4 邻接（同他们 RegularSquare）；脏污相交格强制覆盖，其余格免费可跳（transit 空间）。内部 touring 权重从**冻结执行成本模型**推导（一格行程=一次扫宽时间；π 航向变化=一次计费转向）——不是随手数字；对外数字一律由共同评价器重算。
 - **LNS 改进层默认关闭**（cc_opt_steps=0/t_opt_steps=0）：稀疏栅格实例上 650s→50s/张，核心算法不变；旋钮保留可开（消融用）。

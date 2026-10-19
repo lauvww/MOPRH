@@ -43,7 +43,7 @@
       "action_target_source_core_count": 1,
       "action_point_route_length_px": 0.0,
       "action_point_waypoint_polyline_length_px": 0.0,
-      "action_point_execution_length_px": 79867.899977,
+      "action_point_execution_length_px": 96394.85797,
       "action_point_return_traversal_count": 0,
       "action_point_requires_return_traversal": false,
       "action_point_motion_primitive_count": 0,
@@ -69,7 +69,7 @@
           441
         ]
       },
-      "action_point_planned_path_length_px": 79867.899977,
+      "action_point_planned_path_length_px": 96394.85797,
       "trajectory_candidates": [
         {
           "candidate_type": "branch_sweep",
@@ -125,18 +125,18 @@
         {
           "candidate_type": "area_sweep",
           "pattern": "spiral",
-          "coverage_pixels": 6108270,
-          "coverage_ratio": 0.954829,
-          "length": 79867.899977,
+          "coverage_pixels": 6383991,
+          "coverage_ratio": 0.997929,
+          "length": 96394.85797,
           "action_count": 1,
           "reposition_count": 0,
           "selected": true,
-          "new_coverage_pixels": 6108270,
-          "cost": 0.62232,
-          "term_coverage_loss": 0.045171,
+          "new_coverage_pixels": 6383991,
+          "cost": 0.765992,
+          "term_coverage_loss": 0.002071,
           "term_action_complexity": 0.027027,
-          "term_overlap_penalty": 0.051118,
-          "term_path_length": 1.872711,
+          "term_overlap_penalty": 0.286175,
+          "term_path_length": 2.260229,
           "feasible": true
         }
       ],
@@ -179,17 +179,17 @@
               441
             ]
           },
-          "new_covered_target_area_pixels": 6108270,
-          "cumulative_covered_target_area_pixels": 6108270,
-          "cumulative_target_coverage_ratio": 0.954829
+          "new_covered_target_area_pixels": 6383991,
+          "cumulative_covered_target_area_pixels": 6383991,
+          "cumulative_target_coverage_ratio": 0.997929
         }
       ],
       "action_point_route_segment_count": 1,
       "action_point_route_target_area_pixels": 6397241,
-      "action_point_route_uncovered_target_area_pixels": 288971,
-      "action_point_route_uncovered_actionable_area_pixels": 288820,
-      "action_point_route_covered_target_area_pixels": 6108270,
-      "action_point_route_target_coverage_ratio": 0.954829,
+      "action_point_route_uncovered_target_area_pixels": 13250,
+      "action_point_route_uncovered_actionable_area_pixels": 13250,
+      "action_point_route_covered_target_area_pixels": 6383991,
+      "action_point_route_target_coverage_ratio": 0.997929,
       "action_point_ordered": true
     }
   ],
@@ -254,10 +254,10 @@
   "action_point_route_virtual_bridge_pixels": 0,
   "action_point_route_segment_count": 1,
   "action_point_route_target_area_pixels": 6397241,
-  "action_point_route_uncovered_target_area_pixels": 288971,
-  "action_point_route_uncovered_actionable_area_pixels": 288820,
-  "action_point_route_covered_target_area_pixels": 6108270,
-  "action_point_route_target_coverage_ratio": 0.954829,
+  "action_point_route_uncovered_target_area_pixels": 13250,
+  "action_point_route_uncovered_actionable_area_pixels": 13250,
+  "action_point_route_covered_target_area_pixels": 6383991,
+  "action_point_route_target_coverage_ratio": 0.997929,
   "mask_sum": 6397601,
   "mask_rel": "test/050-20260604.png"
 }

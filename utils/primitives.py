@@ -29,6 +29,7 @@ PRIMITIVE_SCALAR_KEYS = frozenset(
         "pattern",
         "execution_mode",
         "strip_spacing_px",
+        "strip_spacing_actual_px",
         "tool_radius",
         "sweep_axis",
         "start_radius",

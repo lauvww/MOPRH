@@ -1197,6 +1197,13 @@ class MultiCandidateTrajectoryTests(unittest.TestCase):
             )
 
     def test_ring_stain_can_use_contour_candidate(self):
+        # A ring is offered every family (its eroded center workspace is an
+        # annulus, so the area sweeps exist too). Which family wins is a
+        # cost question, not a shape rule: with this small tool the spiral
+        # covers more of the ring than the boundary follower and wins. What
+        # the selection must guarantee is that the winner is the cheapest
+        # candidate that SURVIVED the coverage gate -- the cheapest overall
+        # may be infeasible, because coverage is never traded away.
         radius = 120
         mask = np.zeros((2 * radius + 20, 2 * radius + 20), dtype=np.uint8)
         center = radius + 10
@@ -1209,9 +1216,20 @@ class MultiCandidateTrajectoryTests(unittest.TestCase):
         rows = instance["trajectory_candidates"]
         types = [str(row["candidate_type"]) for row in rows]
         self.assertIn("contour_follow", types)
+        self.assertIn("branch_sweep", types)
         selected = next(c for c in rows if c["selected"])
-        self.assertAlmostEqual(
-            float(selected["cost"]), min(float(row["cost"]) for row in rows), places=9
+        self.assertTrue(selected["feasible"])
+        feasible_costs = [
+            float(row["cost"]) for row in rows if row["feasible"]
+        ]
+        self.assertTrue(feasible_costs)
+        self.assertAlmostEqual(float(selected["cost"]), min(feasible_costs), places=9)
+        # The winner's coverage is within the sacrifice tolerance of the
+        # best coverage on offer (that is what the hard gate means).
+        best_coverage = max(int(row["coverage_pixels"]) for row in rows)
+        self.assertGreaterEqual(
+            int(selected["coverage_pixels"]),
+            best_coverage - max(1, int(round(0.001 * best_coverage))),
         )
 
     def test_actions_stay_inside_mask_for_every_candidate_selection(self):
