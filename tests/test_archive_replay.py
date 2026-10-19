@@ -9,11 +9,15 @@ them, replays those inputs through the REAL runner, and demands exact
 equality. A deliberate behaviour change must regenerate this anchor (and
 say so), exactly like the golden fixtures.
 
-The pinned run is ``E00/20261017-080541`` -- the first run produced after
-the spiral accounting fix (candidates.py): the spiral family used to
-export a chord polygon instead of its own sweep, which excluded it from
-the coverage gate. The run before it, ``20261009-080921``, is retained in
-results/ as the pre-fix record.
+The pinned run is the E00 of record. It was first pinned to
+``20261017-080541`` -- the first run produced after the spiral accounting
+fix (candidates.py): the spiral family used to export a chord polygon
+instead of its own sweep, which excluded it from the coverage gate. The
+2026-10-18 keep-latest cleanup moved the pin to ``20261018-004126`` (the
+behaviour-identical successor: identical on every per_image column and
+every summary field except ``plan_time_s``) and removed the runs it
+replaced, including the pre-spiral-fix ``20261009-080921``; the pre-fix
+numbers remain quoted in docs/spiral_accounting_fix_20261017.md.
 """
 
 from __future__ import annotations
@@ -29,7 +33,12 @@ import pytest
 from PRISM.runtime.runner import run_experiment
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-_RUN_ID = "20261017-080541"
+# The pinned run is the E00 of record (keep-latest cleanup, 2026-10-18:
+# only the newest run per experiment is kept on disk). The runs it replaced
+# -- 20261017-080541 (behaviour-identical to this one, only plan_time_s
+# differs) and the pre-spiral-fix 20261009-080921 -- were removed; the
+# pre-fix numbers remain quoted in docs/spiral_accounting_fix_20261017.md.
+_RUN_ID = "20261018-004126"
 _RUN_DIR = _REPO_ROOT / "results" / "E00" / "runs" / _RUN_ID
 _DATASET = _REPO_ROOT / "data" / "mask_64B"
 

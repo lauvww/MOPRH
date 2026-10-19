@@ -55,7 +55,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 ACCEPT_THRESHOLD_PX = 15000.0
 BUDGET_MULTIPLIER = 2.0
 MAX_ROUNDS = 6
-_E00_RUN_FOR_BUDGET = "20261009-080921"
+# The budget table is derived from the E00 run of record. Under the
+# keep-latest cleanup (2026-10-18) only the newest run per experiment is
+# kept on disk, so this anchor tracks that run; re-anchoring is a recorded
+# consequence of a new E00, never a silent edit. The archived loop runs
+# were budgeted from the pre-spiral-fix E00 (20261009-080921, removed in
+# the same cleanup) and keep those historical budgets as a closed record.
+_E00_RUN_FOR_BUDGET = "20261018-004126"
 
 
 def _sha256(path: Path) -> str:
@@ -322,6 +328,7 @@ def run_loop_corpus(
             "stop_threshold_px": ts_px,
             "accept_threshold_px": te_px,
             "budget_multiplier_of_e00_one_shot": BUDGET_MULTIPLIER,
+            "budget_source_run": _E00_RUN_FOR_BUDGET,
             "max_rounds": MAX_ROUNDS,
             "execution_fraction": float(execution_fraction),
         },
@@ -382,6 +389,7 @@ def run_loop_corpus(
         "gt_root": str(gt_root) if gt_root else None,
         "settings_source": method.settings_source,
         "settings_snapshot": settings.as_dict(),
+        "budget_source_run": _E00_RUN_FOR_BUDGET,
         "input_files_sha256": dataset_hashes,
         "artifact_sha256": {
             "per_image.csv": _sha256(run_dir / "per_image.csv"),
