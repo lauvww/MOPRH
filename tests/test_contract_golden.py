@@ -21,12 +21,27 @@ baseline pins the algorithm against its original capture inputs, so dataset
 swaps cannot move it; a deliberate re-baseline requires regenerating both the
 frozen masks and the geometry fixtures together and documenting the diff.
 
-Re-baseline history: the fixtures were regenerated once, on 2026-10-17, after
-the spiral accounting fix (``docs/spiral_accounting_fix_20261017.md``). The
-frozen masks and INDEX.json are untouched; 5 of the 12 fixtures are
-byte-identical and 7 changed because large compact targets are now served by
-one area sweep instead of many skeleton routes. The pre-fix fixtures are
-recoverable from git history (commit 5194f8f).
+Re-baseline history:
+
+1. 2026-10-17, after the spiral accounting fix
+   (``docs/spiral_accounting_fix_20261017.md``). The frozen masks and
+   INDEX.json were untouched; 5 of the 12 fixtures stayed byte-identical and 7
+   changed because large compact targets were then served by one area sweep
+   instead of many skeleton routes. Recoverable from git history (commit
+   5194f8f).
+
+2. 2026-12-09, after the **representation/decision split**. PRISM.utils now
+   produces a candidate pool plus one *declared* carrier instead of a
+   cost-selected winner, and cross-target swept credit was removed (it is a
+   sequencing decision). This is an intentional behaviour change, so the
+   fixtures were regenerated and the old vs new instance counts are recorded in
+   ``INDEX.json`` under ``history``. The frozen input masks are untouched.
+
+   What the difference means, concretely: instance counts rise on
+   multi-fragment masks (``val/001``: 3 -> 25, ``test/041``: 3 -> 196) because
+   a target is no longer absorbed by a neighbour's sweep chosen earlier in
+   scan order. Coverage per target is unchanged; what changed is that the
+   representation no longer pre-empts a decision it does not own.
 """
 
 from __future__ import annotations

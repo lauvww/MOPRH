@@ -13,7 +13,15 @@
 - **改动**：`ActionPointSettings` 新增 `candidate_skeleton_enabled`（默认 True，旧配置行为不变）+ 全族关闭时的加载报错；`planner.py` 按该开关决定骨架候选是否入池（候选池为空时回退骨架走行，原有路径）。E01（skeleton-only）仍由总闸表达，无需新旋钮。
 - **默认行为**：不变（E00-E03 与黄金基线逐字段一致）。
 
-## E07（执行时间成本选择）——计划书完整方法的开环规划核心
+## E07（执行时间成本选择）——**已随分层移除**
+
+> 2026-12-09：执行时间成本选择从表示层（`utils/`）移到决策层（`system/`）。
+> `config/config-E07-ExecutionCostSelection.yaml` 已删除，因为"按成本选赢家"
+> 不再属于 PRISM 的表示层配置；同一行为现在由
+> `system/decision_settings.py` 的 `candidate_cost_model: execution_time`
+> 表达。下面保留的是历史记录，供追溯归档 run 的来历。
+
+## E07（历史记录）
 
 - **为什么不能纯配置表达**：统一执行成本模型要成为 selection 的一部分（计划 2.1），需要新的成本项与控制器参数，纯 settings 覆盖无法产生"按预测执行时间排序"这一新行为。
 - **改动**：`weights.py` 新增 `ExecutionCostModel`（冻结控制器参数，与 `system/` 层评价器共用同一实例）；`selection.py` 的成本函数在 `execution_time` 模式下用预测执行时间项替换长度项（覆盖损失、硬闸、确定性 tie-break 不变）；`candidates.py` 新增运动分解（sweep/transfer/turn/contact-switch）。
@@ -44,6 +52,27 @@
 - **日期**：2026-10-09。
 
 ---
+
+## 方法层变更（2026-12-09 分层重构，影响历史数字可比性）
+
+分层把"表示"与"决策"拆开，有几处口径**不是搬家而是变了**，登记如下。
+
+### M6：候选归一化参考从"池内最短"改为"理论单扫长度"
+
+- **旧**：`length_reference = max(single_sweep, min(池内最短 path_length))`
+- **新**：`single_sweep = target_area / tool_diameter`，不再有池内最短下限
+- **影响**：同样输入下 `normalized_length` 模式选出的候选可能与归档不同。
+  `execution_time` 模式的归一化参考本来就只用理论单扫时间，因此不受影响。
+- **处理**：未回退。分层后成本项属于决策层，其归一化是决策层的设计选择；
+  归档 E00（`normalized_length`）的逐图数字不应再被当作当前代码的输出。
+
+### M7：`action_norm` 的参考从图像对角改为目标 bbox 对角
+
+- **旧**：`hypot(mask.shape)`（整图）
+- **新**：`hypot(bbox_w, bbox_h)`（目标自身）
+- **原因**：分层后决策层只看到导出的候选行，整图尺寸不再属于它知道的量。
+- **影响**：`action_complexity` 权重的默认值是 0.0，因此默认选路不受影响；
+  只有显式打开该权重的消融会看到差异。
 
 ## 外部基线与共同评价器（system/ 层，计划 4.2 X1/X3/X4 与 2.1/8.1）
 

@@ -10,6 +10,18 @@ data/
 results/
 logs/
 
+# Project-local conda environment (reproduced from environment.yaml)
+.conda/
+
+# Learned policy weights (data, not code). Deliberately NOT tracked: the file
+# is 40MB and nothing in this repository can regenerate it. checkpoints/
+# MANIFEST.json stays tracked and pins the sha256, tensor count and
+# architecture, so a fresh clone can verify whatever copy it is given and the
+# decision layer degrades to the deterministic sequencer when it is absent.
+checkpoints/**/*.ckpt
+checkpoints/**/*.pt
+checkpoints/**/*.pth
+
 # Editor / OS noise
 .DS_Store
 *.swp

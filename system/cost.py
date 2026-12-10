@@ -81,3 +81,16 @@ class ExecutionCostModel:
             "contact_switch_time_s": float(self.contact_switch_time_s),
             "mm_per_px": float(self.mm_per_px),
         }
+
+
+def default_execution_model(settings) -> ExecutionCostModel:
+    """Frozen execution model for a representation calibration.
+
+    The four controller constants are decision-layer defaults; only the
+    pixel-to-millimetre factor comes from the representation settings, so cost
+    is expressed in one physical unit across both layers.
+    """
+
+    return ExecutionCostModel(
+        mm_per_px=float(settings.deployment_mm_per_px),
+    )

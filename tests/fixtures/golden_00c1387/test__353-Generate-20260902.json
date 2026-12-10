@@ -1,6 +1,6 @@
 {
   "area_pixels": 51188,
-  "instance_count": 27,
+  "instance_count": 30,
   "bbox_from_mask_xyxy": [
     0,
     19,
@@ -26,14 +26,30 @@
       "mask_component_count": 1,
       "action_points_xy": [
         [
-          623,
-          19
+          801,
+          67
+        ],
+        [
+          702,
+          44
+        ],
+        [
+          619,
+          35
+        ],
+        [
+          523,
+          30
+        ],
+        [
+          426,
+          33
         ]
       ],
       "action_point_source": "mask_tool_coverage_routes",
       "action_point_status": "tool_coverage_routes",
-      "action_point_coverage_status": "target_covered_to_actionable_residual_limit",
-      "action_point_count": 1,
+      "action_point_coverage_status": "actionable_target_residual_remains",
+      "action_point_count": 5,
       "action_point_route_component_count": 1,
       "action_point_route_source_area_pixels": 14272,
       "action_point_route_group_area_pixels": 14272,
@@ -41,421 +57,110 @@
       "action_target_core_radius_px": 7.978846,
       "action_target_split_from_thin_bridge": true,
       "action_target_source_core_count": 7,
-      "action_point_route_length_px": 0.0,
-      "action_point_waypoint_polyline_length_px": 0.0,
-      "action_point_execution_length_px": 1193.820418,
+      "action_point_route_length_px": 378.299634,
+      "action_point_waypoint_polyline_length_px": 378.299634,
+      "action_point_execution_length_px": 378.299634,
       "action_point_return_traversal_count": 0,
       "action_point_requires_return_traversal": false,
-      "action_point_motion_primitive_count": 0,
-      "action_point_motion_primitives": [],
-      "trajectory_primitive_type": "contour_follow",
-      "trajectory_pattern": "contour_follow",
-      "cleaning_primitive": {
-        "primitive_type": "contour_follow",
-        "pattern": "contour_following",
-        "execution_mode": "continuous",
-        "contours": [
-          [
-            [
-              383,
-              46
-            ],
-            [
-              385,
-              58
-            ],
-            [
-              428,
-              49
-            ],
-            [
-              496,
-              41
-            ],
-            [
-              534,
-              42
-            ],
-            [
-              602,
-              50
-            ],
-            [
-              666,
-              64
-            ],
-            [
-              741,
-              89
-            ],
+      "action_point_motion_primitive_count": 1,
+      "action_point_motion_primitives": [
+        {
+          "primitive": "sweep",
+          "waypoint_indices": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "length_px": 378.299634
+        }
+      ],
+      "trajectory_primitive_type": "branch_sweep",
+      "trajectory_pattern": "skeleton_traversal",
+      "cleaning_primitive": {},
+      "action_point_planned_path_length_px": 378.299634,
+      "trajectory_candidates": [
+        {
+          "candidate_type": "branch_sweep",
+          "pattern": "skeleton_traversal",
+          "coverage_pixels": 13670,
+          "footprint_pixels": 47863,
+          "coverage_ratio": 0.95782,
+          "length": 378.299634,
+          "sweep_length": 378.299634,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
+          "action_count": 5,
+          "reposition_count": 0,
+          "carried": true,
+          "new_coverage_pixels": 13670
+        },
+        {
+          "candidate_type": "contour_follow",
+          "pattern": "contour_following",
+          "coverage_pixels": 14272,
+          "footprint_pixels": 57981,
+          "coverage_ratio": 1.0,
+          "length": 1193.820418,
+          "sweep_length": 1193.820418,
+          "transfer_length": 0.0,
+          "turn_count": 5,
+          "contact_switch_count": 1,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": false,
+          "new_coverage_pixels": 14272
+        }
+      ],
+      "action_point_route_spacing_px": 120.0,
+      "action_point_route_support_area_pixels": 376,
+      "action_point_route_support_component_count": 1,
+      "action_point_route_virtual_bridge_pixels": 88,
+      "action_segments": [
+        {
+          "action_points_xy": [
             [
               801,
-              116
-            ],
-            [
-              861,
-              153
-            ],
-            [
-              871,
-              142
-            ],
-            [
-              851,
-              117
-            ],
-            [
-              846,
-              86
-            ],
-            [
-              840,
-              75
-            ],
-            [
-              810,
-              75
-            ],
-            [
-              795,
-              62
-            ],
-            [
-              793,
-              54
-            ],
-            [
-              788,
-              52
-            ],
-            [
-              771,
-              58
-            ],
-            [
-              722,
-              63
-            ],
-            [
-              699,
-              53
+              67
             ],
             [
               702,
               44
             ],
             [
-              700,
-              38
+              619,
+              35
             ],
             [
-              684,
-              29
+              523,
+              30
             ],
             [
-              669,
-              45
-            ],
-            [
-              661,
-              46
-            ],
-            [
-              644,
-              39
-            ],
-            [
-              638,
+              426,
               33
-            ],
-            [
-              636,
-              21
-            ],
-            [
-              623,
-              19
-            ],
-            [
-              605,
-              25
-            ],
-            [
-              588,
-              25
-            ],
-            [
-              568,
-              21
-            ],
-            [
-              544,
-              24
-            ],
-            [
-              524,
-              20
-            ],
-            [
-              510,
-              24
-            ],
-            [
-              450,
-              26
-            ],
-            [
-              447,
-              29
-            ]
-          ]
-        ],
-        "transition_segments": [],
-        "tool_radius": 75.0,
-        "contour_count": 1,
-        "frame": "image_pixels",
-        "origin_xy": [
-          383,
-          19
-        ]
-      },
-      "action_point_planned_path_length_px": 1193.820418,
-      "trajectory_candidates": [
-        {
-          "candidate_type": "branch_sweep",
-          "pattern": "skeleton_traversal",
-          "coverage_pixels": 13670,
-          "coverage_ratio": 0.95782,
-          "length": 378.299634,
-          "action_count": 5,
-          "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 13670,
-          "cost": 0.556498,
-          "term_coverage_loss": 0.04218,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.714393,
-          "term_path_length": 1.0,
-          "feasible": false
-        },
-        {
-          "candidate_type": "contour_follow",
-          "pattern": "contour_following",
-          "coverage_pixels": 14272,
-          "coverage_ratio": 1.0,
-          "length": 1193.820418,
-          "action_count": 1,
-          "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 14272,
-          "cost": 1.172881,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 0.2,
-          "term_overlap_penalty": 0.75385,
-          "term_path_length": 3.155754,
-          "feasible": true
-        }
-      ],
-      "action_point_route_spacing_px": 120.0,
-      "action_point_route_support_area_pixels": 1,
-      "action_point_route_support_component_count": 1,
-      "action_point_route_virtual_bridge_pixels": 0,
-      "action_segments": [
-        {
-          "action_points_xy": [
-            [
-              623,
-              19
             ]
           ],
-          "point_count": 1,
-          "orientation": "primitive_governed",
-          "continuous_motion": false,
-          "segment_path_escapes_mask": false,
-          "primitive_governed": true,
-          "route_length_px": 0.0,
-          "execution_length_px": 0.0,
-          "motion_primitive_count": 0,
-          "cleaning_primitive": {
-            "primitive_type": "contour_follow",
-            "pattern": "contour_following",
-            "execution_mode": "continuous",
-            "contours": [
-              [
-                [
-                  383,
-                  46
-                ],
-                [
-                  385,
-                  58
-                ],
-                [
-                  428,
-                  49
-                ],
-                [
-                  496,
-                  41
-                ],
-                [
-                  534,
-                  42
-                ],
-                [
-                  602,
-                  50
-                ],
-                [
-                  666,
-                  64
-                ],
-                [
-                  741,
-                  89
-                ],
-                [
-                  801,
-                  116
-                ],
-                [
-                  861,
-                  153
-                ],
-                [
-                  871,
-                  142
-                ],
-                [
-                  851,
-                  117
-                ],
-                [
-                  846,
-                  86
-                ],
-                [
-                  840,
-                  75
-                ],
-                [
-                  810,
-                  75
-                ],
-                [
-                  795,
-                  62
-                ],
-                [
-                  793,
-                  54
-                ],
-                [
-                  788,
-                  52
-                ],
-                [
-                  771,
-                  58
-                ],
-                [
-                  722,
-                  63
-                ],
-                [
-                  699,
-                  53
-                ],
-                [
-                  702,
-                  44
-                ],
-                [
-                  700,
-                  38
-                ],
-                [
-                  684,
-                  29
-                ],
-                [
-                  669,
-                  45
-                ],
-                [
-                  661,
-                  46
-                ],
-                [
-                  644,
-                  39
-                ],
-                [
-                  638,
-                  33
-                ],
-                [
-                  636,
-                  21
-                ],
-                [
-                  623,
-                  19
-                ],
-                [
-                  605,
-                  25
-                ],
-                [
-                  588,
-                  25
-                ],
-                [
-                  568,
-                  21
-                ],
-                [
-                  544,
-                  24
-                ],
-                [
-                  524,
-                  20
-                ],
-                [
-                  510,
-                  24
-                ],
-                [
-                  450,
-                  26
-                ],
-                [
-                  447,
-                  29
-                ]
-              ]
-            ],
-            "transition_segments": [],
-            "tool_radius": 75.0,
-            "contour_count": 1,
-            "frame": "image_pixels",
-            "origin_xy": [
-              383,
-              19
-            ]
-          },
-          "new_covered_target_area_pixels": 14272,
-          "cumulative_covered_target_area_pixels": 14272,
-          "cumulative_target_coverage_ratio": 1.0
+          "continuous_motion": true,
+          "segment_path_escapes_mask": true,
+          "point_count": 5,
+          "orientation": "tool_aware_route_walk",
+          "route_length_px": 378.299634,
+          "execution_length_px": 378.299634,
+          "motion_primitive_count": 1,
+          "new_covered_target_area_pixels": 13670,
+          "cumulative_covered_target_area_pixels": 13670,
+          "cumulative_target_coverage_ratio": 0.95782,
+          "route_branch_candidate_count": 0
         }
       ],
       "action_point_route_segment_count": 1,
       "action_point_route_target_area_pixels": 14272,
-      "action_point_route_uncovered_target_area_pixels": 0,
-      "action_point_route_uncovered_actionable_area_pixels": 0,
-      "action_point_route_covered_target_area_pixels": 14272,
-      "action_point_route_target_coverage_ratio": 1.0,
+      "action_point_route_uncovered_target_area_pixels": 602,
+      "action_point_route_uncovered_actionable_area_pixels": 602,
+      "action_point_route_covered_target_area_pixels": 13670,
+      "action_point_route_target_coverage_ratio": 0.95782,
       "action_point_ordered": true
     },
     {
@@ -475,13 +180,13 @@
       "mask_component_count": 1,
       "action_points_xy": [
         [
-          9,
-          598
+          81,
+          641
         ]
       ],
       "action_point_source": "mask_tool_coverage_routes",
       "action_point_status": "tool_coverage_routes",
-      "action_point_coverage_status": "target_covered_to_actionable_residual_limit",
+      "action_point_coverage_status": "actionable_target_residual_remains",
       "action_point_count": 1,
       "action_point_route_component_count": 1,
       "action_point_route_source_area_pixels": 9096,
@@ -492,157 +197,55 @@
       "action_target_source_core_count": 1,
       "action_point_route_length_px": 0.0,
       "action_point_waypoint_polyline_length_px": 0.0,
-      "action_point_execution_length_px": 472.391919,
+      "action_point_execution_length_px": 0.0,
       "action_point_return_traversal_count": 0,
       "action_point_requires_return_traversal": false,
-      "action_point_motion_primitive_count": 0,
-      "action_point_motion_primitives": [],
-      "trajectory_primitive_type": "contour_follow",
-      "trajectory_pattern": "contour_follow",
-      "cleaning_primitive": {
-        "primitive_type": "contour_follow",
-        "pattern": "contour_following",
-        "execution_mode": "continuous",
-        "contours": [
-          [
-            [
-              9,
-              598
-            ],
-            [
-              3,
-              633
-            ],
-            [
-              0,
-              636
-            ],
-            [
-              0,
-              662
-            ],
-            [
-              29,
-              656
-            ],
-            [
-              51,
-              657
-            ],
-            [
-              66,
-              663
-            ],
-            [
-              88,
-              681
-            ],
-            [
-              140,
-              684
-            ],
-            [
-              161,
-              681
-            ],
-            [
-              158,
-              648
-            ],
-            [
-              150,
-              638
-            ],
-            [
-              129,
-              628
-            ],
-            [
-              120,
-              628
-            ],
-            [
-              116,
-              622
-            ],
-            [
-              115,
-              610
-            ],
-            [
-              111,
-              607
-            ],
-            [
-              92,
-              604
-            ],
-            [
-              78,
-              611
-            ],
-            [
-              65,
-              610
-            ],
-            [
-              54,
-              614
-            ],
-            [
-              29,
-              610
-            ],
-            [
-              20,
-              600
-            ]
-          ]
-        ],
-        "transition_segments": [],
-        "tool_radius": 75.0,
-        "contour_count": 1,
-        "frame": "image_pixels",
-        "origin_xy": [
-          0,
-          598
-        ]
-      },
-      "action_point_planned_path_length_px": 472.391919,
+      "action_point_motion_primitive_count": 1,
+      "action_point_motion_primitives": [
+        {
+          "primitive": "sweep",
+          "waypoint_indices": [
+            0
+          ],
+          "length_px": 0.0
+        }
+      ],
+      "trajectory_primitive_type": "branch_sweep",
+      "trajectory_pattern": "skeleton_traversal",
+      "cleaning_primitive": {},
+      "action_point_planned_path_length_px": 0.0,
       "trajectory_candidates": [
         {
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 8310,
+          "footprint_pixels": 12273,
           "coverage_ratio": 0.913588,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 8310,
-          "cost": 0.183283,
-          "term_coverage_loss": 0.086412,
-          "term_action_complexity": 0.5,
-          "term_overlap_penalty": 0.322904,
-          "term_path_length": 0.0,
-          "feasible": false
+          "carried": true,
+          "new_coverage_pixels": 8310
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 9096,
+          "footprint_pixels": 14094,
           "coverage_ratio": 1.0,
           "length": 472.391919,
+          "sweep_length": 472.391919,
+          "transfer_length": 0.0,
+          "turn_count": 3,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 9096,
-          "cost": 2.443417,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 0.5,
-          "term_overlap_penalty": 0.354619,
-          "term_path_length": 7.790104,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 9096
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -653,138 +256,29 @@
         {
           "action_points_xy": [
             [
-              9,
-              598
+              81,
+              641
             ]
           ],
-          "point_count": 1,
-          "orientation": "primitive_governed",
           "continuous_motion": false,
           "segment_path_escapes_mask": false,
-          "primitive_governed": true,
+          "point_count": 1,
+          "orientation": "tool_aware_route_walk",
           "route_length_px": 0.0,
           "execution_length_px": 0.0,
-          "motion_primitive_count": 0,
-          "cleaning_primitive": {
-            "primitive_type": "contour_follow",
-            "pattern": "contour_following",
-            "execution_mode": "continuous",
-            "contours": [
-              [
-                [
-                  9,
-                  598
-                ],
-                [
-                  3,
-                  633
-                ],
-                [
-                  0,
-                  636
-                ],
-                [
-                  0,
-                  662
-                ],
-                [
-                  29,
-                  656
-                ],
-                [
-                  51,
-                  657
-                ],
-                [
-                  66,
-                  663
-                ],
-                [
-                  88,
-                  681
-                ],
-                [
-                  140,
-                  684
-                ],
-                [
-                  161,
-                  681
-                ],
-                [
-                  158,
-                  648
-                ],
-                [
-                  150,
-                  638
-                ],
-                [
-                  129,
-                  628
-                ],
-                [
-                  120,
-                  628
-                ],
-                [
-                  116,
-                  622
-                ],
-                [
-                  115,
-                  610
-                ],
-                [
-                  111,
-                  607
-                ],
-                [
-                  92,
-                  604
-                ],
-                [
-                  78,
-                  611
-                ],
-                [
-                  65,
-                  610
-                ],
-                [
-                  54,
-                  614
-                ],
-                [
-                  29,
-                  610
-                ],
-                [
-                  20,
-                  600
-                ]
-              ]
-            ],
-            "transition_segments": [],
-            "tool_radius": 75.0,
-            "contour_count": 1,
-            "frame": "image_pixels",
-            "origin_xy": [
-              0,
-              598
-            ]
-          },
-          "new_covered_target_area_pixels": 9096,
-          "cumulative_covered_target_area_pixels": 9096,
-          "cumulative_target_coverage_ratio": 1.0
+          "motion_primitive_count": 1,
+          "new_covered_target_area_pixels": 8310,
+          "cumulative_covered_target_area_pixels": 8310,
+          "cumulative_target_coverage_ratio": 0.913588,
+          "route_branch_candidate_count": 0
         }
       ],
       "action_point_route_segment_count": 1,
       "action_point_route_target_area_pixels": 9096,
-      "action_point_route_uncovered_target_area_pixels": 0,
-      "action_point_route_uncovered_actionable_area_pixels": 0,
-      "action_point_route_covered_target_area_pixels": 9096,
-      "action_point_route_target_coverage_ratio": 1.0,
+      "action_point_route_uncovered_target_area_pixels": 786,
+      "action_point_route_uncovered_actionable_area_pixels": 786,
+      "action_point_route_covered_target_area_pixels": 8310,
+      "action_point_route_target_coverage_ratio": 0.913588,
       "action_point_ordered": true
     },
     {
@@ -853,35 +347,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 8478,
+          "footprint_pixels": 33637,
           "coverage_ratio": 1.0,
           "length": 187.649475,
+          "sweep_length": 187.649475,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 3,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 6801,
-          "cost": 0.524387,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.747956,
-          "term_path_length": 1.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 8478
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 8478,
+          "footprint_pixels": 38502,
           "coverage_ratio": 1.0,
           "length": 683.619408,
+          "sweep_length": 683.619408,
+          "transfer_length": 0.0,
+          "turn_count": 2,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 6801,
-          "cost": 1.326861,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 0.333333,
-          "term_overlap_penalty": 0.779804,
-          "term_path_length": 3.643066,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 8478
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -911,7 +403,7 @@
           "route_length_px": 187.649475,
           "execution_length_px": 187.649475,
           "motion_primitive_count": 1,
-          "new_covered_target_area_pixels": 6801,
+          "new_covered_target_area_pixels": 8478,
           "cumulative_covered_target_area_pixels": 8478,
           "cumulative_target_coverage_ratio": 1.0,
           "route_branch_candidate_count": 0
@@ -986,35 +478,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 4885,
+          "footprint_pixels": 23288,
           "coverage_ratio": 1.0,
           "length": 98.310732,
+          "sweep_length": 98.310732,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 2,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 4885,
-          "cost": 0.537071,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.790235,
-          "term_path_length": 1.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 4885
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 4885,
+          "footprint_pixels": 25033,
           "coverage_ratio": 1.0,
           "length": 512.139177,
+          "sweep_length": 512.139177,
+          "transfer_length": 0.0,
+          "turn_count": 2,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 4885,
-          "cost": 1.804275,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 0.5,
-          "term_overlap_penalty": 0.804858,
-          "term_path_length": 5.209392,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 4885
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1110,35 +600,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 1575,
+          "footprint_pixels": 3304,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 1575,
-          "cost": 0.156992,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.523305,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 1575
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 1575,
+          "footprint_pixels": 3304,
           "coverage_ratio": 1.0,
           "length": 226.308658,
+          "sweep_length": 226.308658,
+          "transfer_length": 0.0,
+          "turn_count": 1,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 1575,
-          "cost": 6.622953,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.523305,
-          "term_path_length": 21.553206,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 1575
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1230,35 +718,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 1077,
+          "footprint_pixels": 4747,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 179,
-          "cost": 0.231936,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.77312,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 1077
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 1077,
+          "footprint_pixels": 4747,
           "coverage_ratio": 1.0,
           "length": 251.965512,
+          "sweep_length": 251.965512,
+          "transfer_length": 0.0,
+          "turn_count": 2,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 179,
-          "cost": 10.759743,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.77312,
-          "term_path_length": 35.09269,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 1077
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1280,7 +766,7 @@
           "route_length_px": 0.0,
           "execution_length_px": 0.0,
           "motion_primitive_count": 1,
-          "new_covered_target_area_pixels": 179,
+          "new_covered_target_area_pixels": 1077,
           "cumulative_covered_target_area_pixels": 1077,
           "cumulative_target_coverage_ratio": 1.0,
           "route_branch_candidate_count": 0
@@ -1350,35 +836,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 889,
+          "footprint_pixels": 2800,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 447,
-          "cost": 0.20475,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.6825,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 889
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 889,
+          "footprint_pixels": 2800,
           "coverage_ratio": 1.0,
           "length": 180.752309,
+          "sweep_length": 180.752309,
+          "transfer_length": 0.0,
+          "turn_count": 1,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 447,
-          "cost": 9.354192,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.6825,
-          "term_path_length": 30.49814,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 889
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1400,7 +884,7 @@
           "route_length_px": 0.0,
           "execution_length_px": 0.0,
           "motion_primitive_count": 1,
-          "new_covered_target_area_pixels": 447,
+          "new_covered_target_area_pixels": 889,
           "cumulative_covered_target_area_pixels": 889,
           "cumulative_target_coverage_ratio": 1.0,
           "route_branch_candidate_count": 0
@@ -1470,35 +954,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 848,
+          "footprint_pixels": 1599,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 848,
-          "cost": 0.140901,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.469669,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 848
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 848,
+          "footprint_pixels": 1599,
           "coverage_ratio": 1.0,
           "length": 157.095454,
+          "sweep_length": 157.095454,
+          "transfer_length": 0.0,
+          "turn_count": 1,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 848,
-          "cost": 8.477334,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.469669,
-          "term_path_length": 27.788111,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 848
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1590,35 +1072,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 759,
+          "footprint_pixels": 1596,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 759,
-          "cost": 0.157331,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.524436,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 759
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 759,
+          "footprint_pixels": 1596,
           "coverage_ratio": 1.0,
           "length": 141.053824,
+          "sweep_length": 141.053824,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 759,
-          "cost": 8.520206,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.524436,
-          "term_path_length": 27.87625,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 759
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1710,35 +1190,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 757,
+          "footprint_pixels": 1224,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 757,
-          "cost": 0.114461,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.381536,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 757
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 757,
+          "footprint_pixels": 1224,
           "coverage_ratio": 1.0,
           "length": 135.053824,
+          "sweep_length": 135.053824,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 757,
-          "cost": 8.142759,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.381536,
-          "term_path_length": 26.760995,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 757
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1830,35 +1308,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 638,
+          "footprint_pixels": 986,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 638,
-          "cost": 0.105882,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.352941,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 638
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 638,
+          "footprint_pixels": 986,
           "coverage_ratio": 1.0,
           "length": 119.497475,
+          "sweep_length": 119.497475,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 638,
-          "cost": 8.534388,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.352941,
-          "term_path_length": 28.095018,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 638
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -1950,35 +1426,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 605,
+          "footprint_pixels": 992,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 605,
-          "cost": 0.117036,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.390121,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 605
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 605,
+          "footprint_pixels": 992,
           "coverage_ratio": 1.0,
           "length": 111.497475,
+          "sweep_length": 111.497475,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 605,
-          "cost": 8.410237,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.390121,
-          "term_path_length": 27.644002,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 605
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2070,35 +1544,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 590,
+          "footprint_pixels": 806,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 590,
-          "cost": 0.080397,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.26799,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 590
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 590,
+          "footprint_pixels": 806,
           "coverage_ratio": 1.0,
           "length": 108.669048,
+          "sweep_length": 108.669048,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 590,
-          "cost": 8.368714,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.26799,
-          "term_path_length": 27.627724,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 590
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2190,35 +1662,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 553,
+          "footprint_pixels": 899,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 553,
-          "cost": 0.115462,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.384872,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 553
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 553,
+          "footprint_pixels": 899,
           "coverage_ratio": 1.0,
           "length": 112.911688,
+          "sweep_length": 112.911688,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 553,
-          "cost": 9.303574,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.384872,
-          "term_path_length": 30.62704,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 553
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2310,35 +1780,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 537,
+          "footprint_pixels": 945,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 537,
-          "cost": 0.129524,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.431746,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 537
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 537,
+          "footprint_pixels": 945,
           "coverage_ratio": 1.0,
           "length": 105.497475,
+          "sweep_length": 105.497475,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 537,
-          "cost": 8.970094,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.431746,
-          "term_path_length": 29.468568,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 537
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2430,35 +1898,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 534,
+          "footprint_pixels": 1085,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 534,
-          "cost": 0.15235,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.507834,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 534
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 534,
+          "footprint_pixels": 1085,
           "coverage_ratio": 1.0,
           "length": 110.911688,
+          "sweep_length": 110.911688,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 534,
-          "cost": 9.498841,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.507834,
-          "term_path_length": 31.154969,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 534
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2550,35 +2016,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 487,
+          "footprint_pixels": 1015,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 487,
-          "cost": 0.156059,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.520197,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 487
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 487,
+          "footprint_pixels": 1015,
           "coverage_ratio": 1.0,
           "length": 102.911688,
+          "sweep_length": 102.911688,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 487,
-          "cost": 9.665353,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.520197,
-          "term_path_length": 31.697645,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 487
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2670,35 +2134,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 475,
+          "footprint_pixels": 858,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 475,
-          "cost": 0.133916,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.446387,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 475
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 475,
+          "footprint_pixels": 858,
           "coverage_ratio": 1.0,
           "length": 102.083261,
+          "sweep_length": 102.083261,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 475,
-          "cost": 9.804962,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.446387,
-          "term_path_length": 32.236819,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 475
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2790,35 +2252,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 466,
+          "footprint_pixels": 784,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 178,
-          "cost": 0.121684,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.405612,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 466
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 466,
+          "footprint_pixels": 784,
           "coverage_ratio": 1.0,
           "length": 87.497475,
+          "sweep_length": 87.497475,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 178,
-          "cost": 8.571011,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.405612,
-          "term_path_length": 28.164423,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 466
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2840,7 +2300,7 @@
           "route_length_px": 0.0,
           "execution_length_px": 0.0,
           "motion_primitive_count": 1,
-          "new_covered_target_area_pixels": 178,
+          "new_covered_target_area_pixels": 466,
           "cumulative_covered_target_area_pixels": 466,
           "cumulative_target_coverage_ratio": 1.0,
           "route_branch_candidate_count": 0
@@ -2910,35 +2370,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 416,
+          "footprint_pixels": 800,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 416,
-          "cost": 0.144,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.48,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 416
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 416,
+          "footprint_pixels": 800,
           "coverage_ratio": 1.0,
           "length": 103.39697,
+          "sweep_length": 103.39697,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 416,
-          "cost": 11.328768,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.48,
-          "term_path_length": 37.282561,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 416
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -2977,6 +2435,124 @@
     {
       "index": 20,
       "instance_id": 20,
+      "phrase": "dirty_region",
+      "target_label": "dirty_region",
+      "accepted": true,
+      "reject_reason": "",
+      "area_pixels": 409,
+      "bbox_from_mask_xyxy": [
+        17,
+        271,
+        49,
+        293
+      ],
+      "mask_component_count": 1,
+      "action_points_xy": [
+        [
+          33,
+          282
+        ]
+      ],
+      "action_point_source": "mask_tool_coverage_routes",
+      "action_point_status": "tool_coverage_routes",
+      "action_point_coverage_status": "target_covered_to_actionable_residual_limit",
+      "action_point_count": 1,
+      "action_point_route_component_count": 1,
+      "action_point_route_source_area_pixels": 409,
+      "action_point_route_group_area_pixels": 409,
+      "action_point_route_cluster_gap_px": 120.0,
+      "action_target_core_radius_px": 7.978846,
+      "action_target_split_from_thin_bridge": true,
+      "action_target_source_core_count": 7,
+      "action_point_route_length_px": 0.0,
+      "action_point_waypoint_polyline_length_px": 0.0,
+      "action_point_execution_length_px": 0.0,
+      "action_point_return_traversal_count": 0,
+      "action_point_requires_return_traversal": false,
+      "action_point_motion_primitive_count": 1,
+      "action_point_motion_primitives": [
+        {
+          "primitive": "sweep",
+          "waypoint_indices": [
+            0
+          ],
+          "length_px": 0.0
+        }
+      ],
+      "trajectory_primitive_type": "branch_sweep",
+      "trajectory_pattern": "skeleton_traversal",
+      "cleaning_primitive": {},
+      "action_point_planned_path_length_px": 0.0,
+      "trajectory_candidates": [
+        {
+          "candidate_type": "branch_sweep",
+          "pattern": "skeleton_traversal",
+          "coverage_pixels": 409,
+          "footprint_pixels": 759,
+          "coverage_ratio": 1.0,
+          "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": true,
+          "new_coverage_pixels": 409
+        },
+        {
+          "candidate_type": "contour_follow",
+          "pattern": "contour_following",
+          "coverage_pixels": 409,
+          "footprint_pixels": 759,
+          "coverage_ratio": 1.0,
+          "length": 125.360615,
+          "sweep_length": 125.360615,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 3,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": false,
+          "new_coverage_pixels": 409
+        }
+      ],
+      "action_point_route_spacing_px": 120.0,
+      "action_point_route_support_area_pixels": 1,
+      "action_point_route_support_component_count": 1,
+      "action_point_route_virtual_bridge_pixels": 0,
+      "action_segments": [
+        {
+          "action_points_xy": [
+            [
+              33,
+              282
+            ]
+          ],
+          "continuous_motion": false,
+          "segment_path_escapes_mask": false,
+          "point_count": 1,
+          "orientation": "tool_aware_route_walk",
+          "route_length_px": 0.0,
+          "execution_length_px": 0.0,
+          "motion_primitive_count": 1,
+          "new_covered_target_area_pixels": 409,
+          "cumulative_covered_target_area_pixels": 409,
+          "cumulative_target_coverage_ratio": 1.0,
+          "route_branch_candidate_count": 0
+        }
+      ],
+      "action_point_route_segment_count": 1,
+      "action_point_route_target_area_pixels": 409,
+      "action_point_route_uncovered_target_area_pixels": 0,
+      "action_point_route_uncovered_actionable_area_pixels": 0,
+      "action_point_route_covered_target_area_pixels": 409,
+      "action_point_route_target_coverage_ratio": 1.0,
+      "action_point_ordered": true
+    },
+    {
+      "index": 21,
+      "instance_id": 21,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3030,35 +2606,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 408,
+          "footprint_pixels": 728,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 408,
-          "cost": 0.131868,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.43956,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 408
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 408,
+          "footprint_pixels": 728,
           "coverage_ratio": 1.0,
           "length": 91.59798,
+          "sweep_length": 91.59798,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 408,
-          "cost": 10.234586,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.43956,
-          "term_path_length": 33.675728,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 408
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3095,8 +2669,8 @@
       "action_point_ordered": true
     },
     {
-      "index": 21,
-      "instance_id": 21,
+      "index": 22,
+      "instance_id": 22,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3150,35 +2724,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 346,
+          "footprint_pixels": 625,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 346,
-          "cost": 0.13392,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.4464,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 346
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 346,
+          "footprint_pixels": 625,
           "coverage_ratio": 1.0,
           "length": 82.183766,
+          "sweep_length": 82.183766,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 346,
-          "cost": 10.82256,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.4464,
-          "term_path_length": 35.6288,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 346
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3215,8 +2787,8 @@
       "action_point_ordered": true
     },
     {
-      "index": 22,
-      "instance_id": 22,
+      "index": 23,
+      "instance_id": 23,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3270,35 +2842,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 334,
+          "footprint_pixels": 525,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 334,
-          "cost": 0.109143,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.36381,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 334
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 334,
+          "footprint_pixels": 525,
           "coverage_ratio": 1.0,
           "length": 74.526912,
+          "sweep_length": 74.526912,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 334,
-          "cost": 10.150194,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.36381,
-          "term_path_length": 33.47017,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 334
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3335,8 +2905,8 @@
       "action_point_ordered": true
     },
     {
-      "index": 23,
-      "instance_id": 23,
+      "index": 24,
+      "instance_id": 24,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3390,35 +2960,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 332,
+          "footprint_pixels": 462,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 332,
-          "cost": 0.084416,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.281385,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 332
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 332,
+          "footprint_pixels": 462,
           "coverage_ratio": 1.0,
           "length": 75.455844,
+          "sweep_length": 75.455844,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 332,
-          "cost": 10.311864,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.281385,
-          "term_path_length": 34.091496,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 332
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3455,8 +3023,126 @@
       "action_point_ordered": true
     },
     {
-      "index": 24,
-      "instance_id": 24,
+      "index": 25,
+      "instance_id": 25,
+      "phrase": "dirty_region",
+      "target_label": "dirty_region",
+      "accepted": true,
+      "reject_reason": "",
+      "area_pixels": 329,
+      "bbox_from_mask_xyxy": [
+        800,
+        618,
+        824,
+        640
+      ],
+      "mask_component_count": 1,
+      "action_points_xy": [
+        [
+          812,
+          629
+        ]
+      ],
+      "action_point_source": "mask_tool_coverage_routes",
+      "action_point_status": "tool_coverage_routes",
+      "action_point_coverage_status": "target_covered_to_actionable_residual_limit",
+      "action_point_count": 1,
+      "action_point_route_component_count": 1,
+      "action_point_route_source_area_pixels": 329,
+      "action_point_route_group_area_pixels": 329,
+      "action_point_route_cluster_gap_px": 120.0,
+      "action_target_core_radius_px": 7.978846,
+      "action_target_split_from_thin_bridge": false,
+      "action_target_source_core_count": 0,
+      "action_point_route_length_px": 0.0,
+      "action_point_waypoint_polyline_length_px": 0.0,
+      "action_point_execution_length_px": 0.0,
+      "action_point_return_traversal_count": 0,
+      "action_point_requires_return_traversal": false,
+      "action_point_motion_primitive_count": 1,
+      "action_point_motion_primitives": [
+        {
+          "primitive": "sweep",
+          "waypoint_indices": [
+            0
+          ],
+          "length_px": 0.0
+        }
+      ],
+      "trajectory_primitive_type": "branch_sweep",
+      "trajectory_pattern": "skeleton_traversal",
+      "cleaning_primitive": {},
+      "action_point_planned_path_length_px": 0.0,
+      "trajectory_candidates": [
+        {
+          "candidate_type": "branch_sweep",
+          "pattern": "skeleton_traversal",
+          "coverage_pixels": 329,
+          "footprint_pixels": 575,
+          "coverage_ratio": 1.0,
+          "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": true,
+          "new_coverage_pixels": 329
+        },
+        {
+          "candidate_type": "contour_follow",
+          "pattern": "contour_following",
+          "coverage_pixels": 329,
+          "footprint_pixels": 575,
+          "coverage_ratio": 1.0,
+          "length": 77.355339,
+          "sweep_length": 77.355339,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": false,
+          "new_coverage_pixels": 329
+        }
+      ],
+      "action_point_route_spacing_px": 120.0,
+      "action_point_route_support_area_pixels": 1,
+      "action_point_route_support_component_count": 1,
+      "action_point_route_virtual_bridge_pixels": 0,
+      "action_segments": [
+        {
+          "action_points_xy": [
+            [
+              812,
+              629
+            ]
+          ],
+          "continuous_motion": false,
+          "segment_path_escapes_mask": false,
+          "point_count": 1,
+          "orientation": "tool_aware_route_walk",
+          "route_length_px": 0.0,
+          "execution_length_px": 0.0,
+          "motion_primitive_count": 1,
+          "new_covered_target_area_pixels": 329,
+          "cumulative_covered_target_area_pixels": 329,
+          "cumulative_target_coverage_ratio": 1.0,
+          "route_branch_candidate_count": 0
+        }
+      ],
+      "action_point_route_segment_count": 1,
+      "action_point_route_target_area_pixels": 329,
+      "action_point_route_uncovered_target_area_pixels": 0,
+      "action_point_route_uncovered_actionable_area_pixels": 0,
+      "action_point_route_covered_target_area_pixels": 329,
+      "action_point_route_target_coverage_ratio": 1.0,
+      "action_point_ordered": true
+    },
+    {
+      "index": 26,
+      "instance_id": 26,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3510,35 +3196,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 302,
+          "footprint_pixels": 462,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 302,
-          "cost": 0.103896,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.34632,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 302
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 302,
+          "footprint_pixels": 462,
           "coverage_ratio": 1.0,
           "length": 71.698485,
+          "sweep_length": 71.698485,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 302,
-          "cost": 10.787445,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.34632,
-          "term_path_length": 35.61183,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 302
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3575,8 +3259,8 @@
       "action_point_ordered": true
     },
     {
-      "index": 25,
-      "instance_id": 25,
+      "index": 27,
+      "instance_id": 27,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3630,35 +3314,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 288,
+          "footprint_pixels": 500,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 288,
-          "cost": 0.1272,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.424,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 288
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 288,
+          "footprint_pixels": 500,
           "coverage_ratio": 1.0,
           "length": 72.769553,
+          "sweep_length": 72.769553,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 288,
-          "cost": 11.497443,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.424,
-          "term_path_length": 37.900809,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 288
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3695,8 +3377,8 @@
       "action_point_ordered": true
     },
     {
-      "index": 26,
-      "instance_id": 26,
+      "index": 28,
+      "instance_id": 28,
       "phrase": "dirty_region",
       "target_label": "dirty_region",
       "accepted": true,
@@ -3750,35 +3432,33 @@
           "candidate_type": "branch_sweep",
           "pattern": "skeleton_traversal",
           "coverage_pixels": 251,
+          "footprint_pixels": 494,
           "coverage_ratio": 1.0,
           "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": true,
-          "new_coverage_pixels": 251,
-          "cost": 0.147571,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.491903,
-          "term_path_length": 0.0,
-          "feasible": true
+          "carried": true,
+          "new_coverage_pixels": 251
         },
         {
           "candidate_type": "contour_follow",
           "pattern": "contour_following",
           "coverage_pixels": 251,
+          "footprint_pixels": 494,
           "coverage_ratio": 1.0,
           "length": 72.183766,
+          "sweep_length": 72.183766,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
           "action_count": 1,
           "reposition_count": 0,
-          "selected": false,
-          "new_coverage_pixels": 251,
-          "cost": 13.088884,
-          "term_coverage_loss": 0.0,
-          "term_action_complexity": 1.0,
-          "term_overlap_penalty": 0.491903,
-          "term_path_length": 43.137709,
-          "feasible": true
+          "carried": false,
+          "new_coverage_pixels": 251
         }
       ],
       "action_point_route_spacing_px": 120.0,
@@ -3813,18 +3493,152 @@
       "action_point_route_covered_target_area_pixels": 251,
       "action_point_route_target_coverage_ratio": 1.0,
       "action_point_ordered": true
+    },
+    {
+      "index": 29,
+      "instance_id": 29,
+      "phrase": "dirty_region",
+      "target_label": "dirty_region",
+      "accepted": true,
+      "reject_reason": "",
+      "area_pixels": 248,
+      "bbox_from_mask_xyxy": [
+        660,
+        544,
+        674,
+        574
+      ],
+      "mask_component_count": 1,
+      "action_points_xy": [
+        [
+          667,
+          558
+        ]
+      ],
+      "action_point_source": "mask_tool_coverage_routes",
+      "action_point_status": "tool_coverage_routes",
+      "action_point_coverage_status": "target_covered_to_actionable_residual_limit",
+      "action_point_count": 1,
+      "action_point_route_component_count": 1,
+      "action_point_route_source_area_pixels": 248,
+      "action_point_route_group_area_pixels": 248,
+      "action_point_route_cluster_gap_px": 120.0,
+      "action_target_core_radius_px": 7.978846,
+      "action_target_split_from_thin_bridge": true,
+      "action_target_source_core_count": 2,
+      "action_point_route_length_px": 0.0,
+      "action_point_waypoint_polyline_length_px": 0.0,
+      "action_point_execution_length_px": 0.0,
+      "action_point_return_traversal_count": 0,
+      "action_point_requires_return_traversal": false,
+      "action_point_motion_primitive_count": 1,
+      "action_point_motion_primitives": [
+        {
+          "primitive": "sweep",
+          "waypoint_indices": [
+            0
+          ],
+          "length_px": 0.0
+        }
+      ],
+      "trajectory_primitive_type": "branch_sweep",
+      "trajectory_pattern": "skeleton_traversal",
+      "cleaning_primitive": {},
+      "action_point_planned_path_length_px": 0.0,
+      "trajectory_candidates": [
+        {
+          "candidate_type": "branch_sweep",
+          "pattern": "skeleton_traversal",
+          "coverage_pixels": 248,
+          "footprint_pixels": 465,
+          "coverage_ratio": 1.0,
+          "length": 0.0,
+          "sweep_length": 0.0,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": true,
+          "new_coverage_pixels": 248
+        },
+        {
+          "candidate_type": "contour_follow",
+          "pattern": "contour_following",
+          "coverage_pixels": 248,
+          "footprint_pixels": 465,
+          "coverage_ratio": 1.0,
+          "length": 81.941125,
+          "sweep_length": 81.941125,
+          "transfer_length": 0.0,
+          "turn_count": 0,
+          "contact_switch_count": 1,
+          "action_count": 1,
+          "reposition_count": 0,
+          "carried": false,
+          "new_coverage_pixels": 248
+        }
+      ],
+      "action_point_route_spacing_px": 120.0,
+      "action_point_route_support_area_pixels": 1,
+      "action_point_route_support_component_count": 1,
+      "action_point_route_virtual_bridge_pixels": 0,
+      "action_segments": [
+        {
+          "action_points_xy": [
+            [
+              667,
+              558
+            ]
+          ],
+          "continuous_motion": false,
+          "segment_path_escapes_mask": false,
+          "point_count": 1,
+          "orientation": "tool_aware_route_walk",
+          "route_length_px": 0.0,
+          "execution_length_px": 0.0,
+          "motion_primitive_count": 1,
+          "new_covered_target_area_pixels": 248,
+          "cumulative_covered_target_area_pixels": 248,
+          "cumulative_target_coverage_ratio": 1.0,
+          "route_branch_candidate_count": 0
+        }
+      ],
+      "action_point_route_segment_count": 1,
+      "action_point_route_target_area_pixels": 248,
+      "action_point_route_uncovered_target_area_pixels": 0,
+      "action_point_route_uncovered_actionable_area_pixels": 0,
+      "action_point_route_covered_target_area_pixels": 248,
+      "action_point_route_target_coverage_ratio": 1.0,
+      "action_point_ordered": true
     }
   ],
-  "action_route_count": 27,
+  "action_route_count": 30,
   "action_route_filtered_component_count": 0,
   "action_points_xy": [
     [
-      623,
-      19
+      801,
+      67
     ],
     [
-      9,
-      598
+      702,
+      44
+    ],
+    [
+      619,
+      35
+    ],
+    [
+      523,
+      30
+    ],
+    [
+      426,
+      33
+    ],
+    [
+      81,
+      641
     ],
     [
       1047,
@@ -3911,6 +3725,10 @@
       1080
     ],
     [
+      33,
+      282
+    ],
+    [
       906,
       883
     ],
@@ -3927,6 +3745,10 @@
       844
     ],
     [
+      812,
+      629
+    ],
+    [
       642,
       665
     ],
@@ -3937,6 +3759,10 @@
     [
       657,
       547
+    ],
+    [
+      667,
+      558
     ]
   ],
   "action_point_source": "mask_tool_coverage_routes",
@@ -3967,35 +3793,26 @@
     "route_scale": "calibrated_deployment_pixels",
     "trajectory_representation": "motion_primitive_program_v1",
     "trajectory_route_length_semantics": "exported_waypoint_sequence_polyline",
-    "trajectory_candidate_optimization": "multi_candidate_cost",
-    "trajectory_candidate_types": "branch_sweep,contour_follow,area_sweep",
-    "candidate_cost_model": "normalized_length",
-    "execution_sweep_speed_mm_s": 50.0,
-    "execution_transfer_speed_mm_s": 120.0,
-    "execution_turn_time_s": 0.4,
-    "execution_contact_switch_time_s": 0.25,
-    "candidate_cost_coverage_loss_weight": 1.0,
-    "candidate_cost_path_length_weight": 0.3,
-    "candidate_cost_action_complexity_weight": 0.0,
-    "candidate_cost_overlap_penalty_weight": 0.3,
-    "candidate_coverage_sacrifice_tolerance": 0.001
+    "trajectory_candidate_optimization": "candidate_pool",
+    "trajectory_candidate_types": "branch_sweep,contour_follow,area_sweep"
   },
-  "action_point_route_count": 27,
+  "action_point_route_count": 30,
   "action_point_status_counts": {
-    "tool_coverage_routes": 27
+    "tool_coverage_routes": 30
   },
   "action_point_coverage_status_counts": {
-    "target_covered_to_actionable_residual_limit": 27
+    "actionable_target_residual_remains": 2,
+    "target_covered_to_actionable_residual_limit": 28
   },
-  "action_point_route_support_area_pixels": 236,
-  "action_point_route_support_component_count": 27,
-  "action_point_route_virtual_bridge_pixels": 0,
-  "action_point_route_segment_count": 27,
-  "action_point_route_target_area_pixels": 50198,
-  "action_point_route_uncovered_target_area_pixels": 0,
-  "action_point_route_uncovered_actionable_area_pixels": 0,
-  "action_point_route_covered_target_area_pixels": 50198,
-  "action_point_route_target_coverage_ratio": 1.0,
+  "action_point_route_support_area_pixels": 614,
+  "action_point_route_support_component_count": 30,
+  "action_point_route_virtual_bridge_pixels": 88,
+  "action_point_route_segment_count": 30,
+  "action_point_route_target_area_pixels": 51184,
+  "action_point_route_uncovered_target_area_pixels": 1388,
+  "action_point_route_uncovered_actionable_area_pixels": 1388,
+  "action_point_route_covered_target_area_pixels": 49796,
+  "action_point_route_target_coverage_ratio": 0.972882,
   "mask_sum": 51188,
   "mask_rel": "test/353-Generate-20260902.png"
 }

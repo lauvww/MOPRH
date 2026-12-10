@@ -132,7 +132,9 @@ def _grid_instance_from_mask(
     for row, col in zip(*np.nonzero(mandatory)):
         necessities[vertices[(int(col), int(row))]] = SimpleCoverage()
 
-    model = settings.execution_cost_model
+    from ..cost import default_execution_model
+
+    model = default_execution_model(settings)
     cell_mm = float(cell_px) * float(settings.deployment_mm_per_px)
     touring_costs = SimpleTouringCosts(
         # One cell traversal = one sweep width at the calibrated speed; a

@@ -1,16 +1,13 @@
-# E03 — skeleton + area candidates only.
+# E03 — pool composition: skeleton + area sweeps.
 #
-# Reproduces the paper-Table-6 row "骨架+面积候选" that has no archived run:
-# skeleton traversal plus the area-sweep families (lawnmower / spiral), with
-# the contour-following family disabled. Difference from E00 is exactly one
-# settings block; no algorithm code changed.
+# Same representation pipeline as E00 with the contour-following family
+# switched off. Again a POOL COMPOSITION arm, not a ranking arm.
 extends: base.yaml
-title: Skeleton + area (sweep) candidates only
+title: Candidate pool — skeleton + area sweeps
 hypothesis: >
-  Area sweeps add coverage on targets whose eroded center workspace is non
-  empty, at the cost of more waypoints than the skeleton traversal. E03
-  isolates the area families' contribution against E02 (contour only) and the
-  archived endpoints E00 (all families) / E01 (skeleton only).
+  Area sweeps add a representable option wherever the eroded center workspace
+  is non-empty, at a higher candidate count per target than contour. Compared
+  with E02 this isolates what each family adds to the pool itself.
 parent: E00
 settings:
   candidate_contour_enabled: false

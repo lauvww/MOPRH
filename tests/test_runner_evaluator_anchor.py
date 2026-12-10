@@ -108,9 +108,6 @@ class TestRunnerMatchesEvaluator:
             )
             assert int(row["turn_count"]) == metrics["turn_count"]
             assert int(row["contact_switch_count"]) == metrics["contact_switch_count"]
-            assert float(row["predicted_execution_time_s"]) == pytest.approx(
-                metrics["predicted_execution_time_s"], abs=1e-6
-            )
 
     def test_summary_aggregates_recomputed_from_rows(self, mini_run):
         _root, run_dir = mini_run
@@ -140,7 +137,4 @@ class TestRunnerMatchesEvaluator:
         )
         assert summary["execution_length_px"] == pytest.approx(
             sum(float(r["execution_length_px"]) for r in rows), abs=1e-3
-        )
-        assert summary["predicted_execution_time_s"] == pytest.approx(
-            sum(float(r["predicted_execution_time_s"]) for r in rows), abs=1e-6
         )

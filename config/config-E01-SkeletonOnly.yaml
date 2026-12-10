@@ -1,11 +1,15 @@
-# E01 — skeleton only: the pre-PRISM lower bound. Candidate generation is off,
-# so every target is planned by the skeleton traversal alone. Compared against
-# E00 this isolates exactly what the multi-candidate layer buys.
+# E01 — skeleton-only representation: candidate generation off.
+#
+# The control for the pool: every target carries the skeleton traversal alone.
+# Compared against E00 this isolates the representation gain of offering the
+# structural alternatives at all (candidate count, pool reach), with no cost
+# model involved on either side.
 extends: base.yaml
-title: Skeleton-only baseline (candidates disabled)
+title: Skeleton-only candidate pool
 hypothesis: >
-  Without candidate generation the compact stains collapse to one action point
-  and coverage drops; this is the control PRISM must beat.
+  With no pool, compact stains collapse to a single action point and the
+  representable coverage per target drops; this is the control the pool must
+  beat on representation capacity.
 parent: E00
 settings:
   candidates_enabled: false

@@ -25,7 +25,7 @@ from PRISM.system.evaluate import evaluate_routes
 from PRISM.system.expand import expand_route
 from PRISM.utils.planner import action_routes_for_mask
 from PRISM.utils.settings import resolve_action_point_settings
-from PRISM.utils.weights import ExecutionCostModel
+from PRISM.system.cost import ExecutionCostModel
 from PRISM.utils.workspace import local_tool_coverage
 
 _FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "golden_00c1387"
@@ -109,6 +109,9 @@ def _runner_footprint(shape, segments, radius_px: float) -> np.ndarray:
 
 
 def _runner_style_row(binary, routes, settings) -> dict:
+    from PRISM.system.cost import default_execution_model
+
+    model = default_execution_model(settings)
     """Unrounded restatement of the runner's per-image accounting.
 
     Mirrors ``runtime.runner.run_experiment``'s per-image loop field for
@@ -137,7 +140,7 @@ def _runner_style_row(binary, routes, settings) -> dict:
         turn_count += int(breakdown.get("turn_count", 0) or 0)
         switch_count += int(breakdown.get("contact_switch_count", 0) or 0)
         predicted_time_s += float(
-            settings.execution_cost_model.time_s(
+            model.time_s(
                 sweep_length_px=float(breakdown.get("sweep_length_px", 0.0) or 0.0),
                 transfer_length_px=float(
                     breakdown.get("transfer_length_px", 0.0) or 0.0
@@ -284,18 +287,22 @@ class TestRunnerAlignment:
 
 class TestExecutionCostModel:
     def test_predicted_time_matches_frozen_model_arithmetic(self):
-        settings = _settings(
-            **{
-                "action_points.candidate_cost_model": "execution_time",
-                "action_points.execution_sweep_speed_mm_s": 10.0,
-                "action_points.execution_transfer_speed_mm_s": 20.0,
-                "action_points.execution_turn_time_s": 1.0,
-                "action_points.execution_contact_switch_time_s": 0.5,
-            }
-        )
+        from PRISM.system.cost import ExecutionCostModel
+
+        settings = _settings()
         mask = _compact_disk(90)
         routes = action_routes_for_mask(mask, settings)
-        produced = evaluate_routes(routes, mask, settings)
+        # The controller constants are decision values; the evaluator takes
+        # the model explicitly instead of reading them off representation
+        # settings.
+        model = ExecutionCostModel(
+            sweep_speed_mm_s=10.0,
+            transfer_speed_mm_s=20.0,
+            turn_time_s=1.0,
+            contact_switch_time_s=0.5,
+            mm_per_px=0.1,
+        )
+        produced = evaluate_routes(routes, mask, settings, execution_model=model)
 
         # Hand-priced from the routes' own persisted components with the
         # model parameters written out: 0.1 mm/px, 10 mm/s sweep,

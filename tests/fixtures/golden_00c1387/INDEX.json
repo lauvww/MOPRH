@@ -2,7 +2,7 @@
   "source_commit": "00c1387",
   "source_run": "64-series/64B-SinkFullChainValTest/runs/20260920-223958",
   "settings_source": "source_config.yaml",
-  "note": "Full top-level geometry from Ground_SAM _mask_geometry; instance-level ndarray fields (route_mask/path_mask/route_support_mask/covered_mask) removed, floats rounded to 6 decimals.",
+  "note": "Full top-level geometry from PRISM _mask_geometry (representation layer: candidate pool + declared carrier). Instance-level ndarray fields removed, floats rounded to 6 decimals. Regenerated 2026-12-09 after the representation/decision split: the fixtures now pin the POOL and the DECLARED CARRIER, not a cost-selected winner, and cross-target swept credit no longer exists.",
   "picks": [
     {
       "mask_rel": "test/191-20260825.png",
@@ -13,13 +13,13 @@
     {
       "mask_rel": "test/354-Generate-20260902.png",
       "fixture": "test__354-Generate-20260902.json",
-      "instances": 2,
+      "instances": 3,
       "mask_sum": 10751
     },
     {
       "mask_rel": "test/259-20260830.png",
       "fixture": "test__259-20260830.json",
-      "instances": 18,
+      "instances": 20,
       "mask_sum": 16663
     },
     {
@@ -31,43 +31,43 @@
     {
       "mask_rel": "val/001-20260526.png",
       "fixture": "val__001-20260526.json",
-      "instances": 6,
+      "instances": 25,
       "mask_sum": 3225232
     },
     {
       "mask_rel": "test/007-20260526.png",
       "fixture": "test__007-20260526.json",
-      "instances": 3,
+      "instances": 13,
       "mask_sum": 3199535
     },
     {
       "mask_rel": "test/004-20260526.png",
       "fixture": "test__004-20260526.json",
-      "instances": 6,
+      "instances": 18,
       "mask_sum": 2877314
     },
     {
       "mask_rel": "test/006-20260526.png",
       "fixture": "test__006-20260526.json",
-      "instances": 5,
+      "instances": 52,
       "mask_sum": 3694342
     },
     {
       "mask_rel": "test/353-Generate-20260902.png",
       "fixture": "test__353-Generate-20260902.json",
-      "instances": 27,
+      "instances": 30,
       "mask_sum": 51188
     },
     {
       "mask_rel": "val/179-20260811.png",
       "fixture": "val__179-20260811.json",
-      "instances": 7,
+      "instances": 10,
       "mask_sum": 1223785
     },
     {
       "mask_rel": "val/041-20260604.png",
       "fixture": "val__041-20260604.json",
-      "instances": 3,
+      "instances": 196,
       "mask_sum": 5757567
     },
     {
@@ -75,6 +75,40 @@
       "fixture": "test__050-20260604.json",
       "instances": 1,
       "mask_sum": 6397601
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-09",
+      "reason": "representation/decision split: selection, cost model and cross-target swept credit moved out of PRISM.utils",
+      "instances_before": {
+        "test/191-20260825.png": 0,
+        "test/354-Generate-20260902.png": 2,
+        "test/259-20260830.png": 18,
+        "test/204-20260829.png": 9,
+        "val/001-20260526.png": 3,
+        "test/007-20260526.png": 1,
+        "test/004-20260526.png": 1,
+        "test/006-20260526.png": 1,
+        "test/353-Generate-20260902.png": 27,
+        "val/179-20260811.png": 4,
+        "val/041-20260604.png": 3,
+        "test/050-20260604.png": 1
+      },
+      "instances_after": {
+        "test/191-20260825.png": 0,
+        "test/354-Generate-20260902.png": 3,
+        "test/259-20260830.png": 20,
+        "test/204-20260829.png": 9,
+        "val/001-20260526.png": 25,
+        "test/007-20260526.png": 13,
+        "test/004-20260526.png": 18,
+        "test/006-20260526.png": 52,
+        "test/353-Generate-20260902.png": 30,
+        "val/179-20260811.png": 10,
+        "val/041-20260604.png": 196,
+        "test/050-20260604.png": 1
+      }
     }
   ]
 }

@@ -1,19 +1,15 @@
-# E05 — contour-only single-primitive arm (plan I0).
+# E05 — pool composition: contour only.
 #
-# The plan's I0 baseline family needs arms where exactly one primitive family
-# is available; E01 (skeleton only) is already archived, so this run adds the
-# contour-following arm. The skeleton family is switched off with the new
-# candidate_skeleton_enabled knob; targets whose geometry admits no contour
-# candidate fall back to the skeleton traversal, which the planner already
-# handles when the candidate pool is empty.
+# The skeleton family is switched off, so targets whose geometry admits no
+# contour candidate produce an empty pool and the declared skeleton fallback
+# carries them. That fallback rate is part of what this arm reports.
 extends: base.yaml
-title: Contour-only baseline (single-primitive arm of I0)
+title: Candidate pool — contour only
 hypothesis: >
-  Contour following recovers compact-stain coverage that the skeleton baseline
-  loses, but forcing it on every target should lose the coverage and length
-  advantages the skeleton has on thin or branched stains. Compared against E01
-  (skeleton only) and E00 (all families) this isolates what the multi-primitive
-  selection mechanism buys over any single fixed primitive.
+  With the skeleton family unavailable, the pool cannot represent thin or
+  branched stains at all; those targets fall back to the declared skeleton
+  carrier instead of being represented by a pool member. The fallback rate and
+  pool reach quantify that gap.
 parent: E00
 settings:
   candidate_skeleton_enabled: false

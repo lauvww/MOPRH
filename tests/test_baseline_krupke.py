@@ -14,14 +14,24 @@ import sys
 import unittest
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, "/070054")
 
 from PRISM.runtime.config_loader import resolve_experiment
-from PRISM.system.baselines.krupke import plan_krupke
+from PRISM.system.baselines.krupke import _EXTERNAL_ROOT, plan_krupke
 from PRISM.system.evaluate import evaluate_routes
 from PRISM.utils.workspace import coverage_for_route_segments
 from pathlib import Path
+
+# X3 depends on the ported authors' implementation, which is a workspace-level
+# tool tree rather than part of this repository. When that tree is absent the
+# adapter raises by design (a missing input is an error, never a silent
+# degradation), so these contract tests are skipped rather than weakened.
+pytestmark = pytest.mark.skipif(
+    not _EXTERNAL_ROOT.is_dir(),
+    reason=f"X3 external tree not present at {_EXTERNAL_ROOT}",
+)
 
 _SETTINGS = None
 

@@ -1,0 +1,17 @@
+{
+  "asset": "ATSP ordering policy weights",
+  "file": "ATSP/epoch_199.ckpt",
+  "sha256": "0775f27aeb2abfb80ca19cd6365ce887fb71c2f925da247988f171b1fcff1cd3",
+  "bytes": 41177711,
+  "tensors": 468,
+  "parameters": 3379495,
+  "architecture": {
+    "embed_dim": 128,
+    "encoder_layers": 6,
+    "hidden": 512,
+    "heads": 8,
+    "sample_size": 25
+  },
+  "consumed_as": "weights only; no training-repo code is imported (see system/policy_weights.py)",
+  "source": "retired training project's released checkpoint; source tree deleted 2026-12-09, weights retained"
+}

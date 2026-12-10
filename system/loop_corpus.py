@@ -100,33 +100,36 @@ def _git_state(repo_root: Path) -> Dict[str, object]:
 
 
 def settings_for_source(source: str) -> ActionPointSettings:
-    """Resolve the planning settings a loop arm selects candidates with."""
+    """Resolve the REPRESENTATION settings a loop arm plans with.
 
-    if source in ("E00", "E07"):
-        return resolve_experiment(source, _REPO_ROOT / "config").settings
-    if source == "skeleton_only":
-        base = resolve_experiment("E00", _REPO_ROOT / "config").settings
-        from dataclasses import replace
+    A loop arm differs from another only in decision preferences (cost model,
+    ordering method, history, local correction) plus, for the single-family
+    baselines, which candidate families exist at all. The latter is a
+    representation setting, so it is expressed here; everything else is
+    resolved through the decision layer.
+    """
 
-        return replace(
-            base,
-            candidates_enabled=True,
-            candidate_skeleton_enabled=True,
-            candidate_contour_enabled=False,
-            candidate_lawnmower_enabled=False,
-            candidate_spiral_enabled=False,
-        )
+    if source in ("full", "E00"):
+        return resolve_experiment("E00", _REPO_ROOT / "config").settings
+    if source in ("skeleton_only", "E01"):
+        # The skeleton-only pool is exactly the E01 representation arm.
+        return resolve_experiment("E01", _REPO_ROOT / "config").settings
     raise ValueError(f"unknown settings source {source!r}")
 
 
 def _e00_budget_table(per_image_path: Optional[Path] = None) -> Dict[str, float]:
-    """Per-image budget = multiplier x E00 one-shot predicted time.
+    """Per-image budget = multiplier x the frozen one-shot reference time.
 
-    Keyed by the image file stem (the E00 rows carry split-prefixed ids
+    Keyed by the image file stem (the reference rows carry split-prefixed ids
     such as ``val/001-20260526``).
 
-    ``per_image_path`` injects a different source table (tests); the default
-    is the frozen E00 run the protocol is anchored to.
+    The reference is a **frozen archived artifact** (`results/E00/runs/<id>/`),
+    not a live output: the representation runner stopped recording execution
+    time when the decision layer took ownership of it, so that column exists
+    only in pre-split archives. Reading it here is deliberate -- the closed-loop
+    protocol's budget must stay comparable with the runs already on disk, so the
+    anchor is pinned to that artifact rather than recomputed from today's code.
+    ``per_image_path`` injects a different table (tests).
     """
 
     if per_image_path is not None:
@@ -145,8 +148,15 @@ def _e00_budget_table(per_image_path: Optional[Path] = None) -> Dict[str, float]
         for row in csv.DictReader(handle):
             image_id = str(row["image_id"])
             stem = image_id.split("/")[-1]
+            if "predicted_execution_time_s" not in row:
+                raise KeyError(
+                    f"budget reference {per_image} has no "
+                    "'predicted_execution_time_s' column; it must be a frozen "
+                    "pre-split archive, not a run produced after the "
+                    "representation/decision split"
+                )
             budgets[stem] = BUDGET_MULTIPLIER * float(
-                row.get("predicted_execution_time_s") or 0.0
+                row["predicted_execution_time_s"] or 0.0
             )
     if not budgets:
         raise FileNotFoundError(f"budget source missing: {per_image}")
@@ -197,7 +207,7 @@ def run_loop_corpus(
     method: LoopMethod = registry[method_name]
     decon_model = decon or PRIMARY_DECON_MODEL
     dataset_root = Path(mask_root) if mask_root else _REPO_ROOT / "data" / "mask_64B"
-    settings = settings_for_source(method.settings_source)
+    settings = settings_for_source(method.pool)
     # ``budget_table`` injects a source table (tests); the default is the
     # frozen E00 one-shot run the protocol anchors to.
     budgets = budget_table if budget_table is not None else _e00_budget_table()
@@ -387,7 +397,9 @@ def run_loop_corpus(
         "dataset_root": str(dataset_root),
         "splits": splits,
         "gt_root": str(gt_root) if gt_root else None,
-        "settings_source": method.settings_source,
+        "pool_source": method.pool,
+        "cost_model": method.cost_model,
+        "ordering": method.ordering,
         "settings_snapshot": settings.as_dict(),
         "budget_source_run": _E00_RUN_FOR_BUDGET,
         "input_files_sha256": dataset_hashes,

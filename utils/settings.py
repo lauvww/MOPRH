@@ -1,10 +1,10 @@
-"""Hardware-aware action-route settings for PRISM downstream export.
+"""Physical representation settings.
 
-``resolve_action_point_settings`` turns a plain config mapping into a frozen
-``ActionPointSettings`` describing the calibrated tool footprint, route spacing,
-actionable-area threshold and multi-candidate cost weights. Every value is
-derived from explicit hardware calibration; retired legacy keys are rejected so
-a stale config can never silently change the point protocol.
+Everything here describes the *representation*: the calibrated tool, the
+routing spacing, the processing scale, and which candidate families exist. It
+deliberately contains no cost model, no weights and no coverage tolerance --
+those express a decision preference and live in
+``PRISM.system.decision_settings``.
 """
 
 from __future__ import annotations
@@ -70,23 +70,6 @@ class ActionPointSettings:
     candidate_contour_enabled: bool = True
     candidate_lawnmower_enabled: bool = True
     candidate_spiral_enabled: bool = True
-    candidate_cost_model: str = "normalized_length"
-    execution_sweep_speed_mm_s: float = 50.0
-    execution_transfer_speed_mm_s: float = 120.0
-    execution_turn_time_s: float = 0.4
-    execution_contact_switch_time_s: float = 0.25
-    candidate_cost_coverage_loss_weight: float = 1.0
-    candidate_cost_path_length_weight: float = 0.3
-    # Encoded action points are a representation-scale metric, not an
-    # execution-complexity driver (plan 2.1): the frozen controller cost
-    # prices sweep/transfer/turn/contact-switch time and has no point-count
-    # term, and point counts differ by encoding family rather than by
-    # execution difficulty. The term stays computed and audited; it just
-    # does not steer selection by default. Set it above zero to run the
-    # encoding-driven variant as an ablation.
-    candidate_cost_action_complexity_weight: float = 0.0
-    candidate_cost_overlap_penalty_weight: float = 0.3
-    candidate_coverage_sacrifice_tolerance: float = 0.001
 
     @property
     def effective_coverage_diameter_px(self) -> float:
@@ -99,46 +82,6 @@ class ActionPointSettings:
     def route_spacing_px(self) -> float:
         return self.effective_coverage_diameter_px * (
             1.0 - float(self.route_overlap_ratio)
-        )
-
-    @property
-    def candidate_cost_weights(self):
-        """Weights of the unified multi-candidate trajectory cost."""
-
-        from .weights import CandidateCostWeights
-
-        return CandidateCostWeights(
-            coverage_loss=float(self.candidate_cost_coverage_loss_weight),
-            path_length=float(self.candidate_cost_path_length_weight),
-            action_complexity=float(self.candidate_cost_action_complexity_weight),
-            overlap_penalty=float(self.candidate_cost_overlap_penalty_weight),
-        )
-
-    @property
-    def uses_execution_time_cost(self) -> bool:
-        """Whether candidate selection costs predicted execution time.
-
-        ``normalized_length`` keeps the legacy length-normalized term;
-        ``execution_time`` replaces it with the frozen controller-level cost
-        model (sweep/transfer/turn/contact-switch time). Coverage loss, the
-        coverage hard gate and the deterministic tie-break are identical in
-        both modes, so the two modes differ only in what "cheaper" means.
-        """
-
-        return str(self.candidate_cost_model) == "execution_time"
-
-    @property
-    def execution_cost_model(self):
-        """Frozen execution cost model shared with the ``system`` layer."""
-
-        from .weights import ExecutionCostModel
-
-        return ExecutionCostModel(
-            sweep_speed_mm_s=float(self.execution_sweep_speed_mm_s),
-            transfer_speed_mm_s=float(self.execution_transfer_speed_mm_s),
-            turn_time_s=float(self.execution_turn_time_s),
-            contact_switch_time_s=float(self.execution_contact_switch_time_s),
-            mm_per_px=float(self.deployment_mm_per_px),
         )
 
     @property
@@ -227,7 +170,7 @@ class ActionPointSettings:
             "trajectory_representation": "motion_primitive_program_v1",
             "trajectory_route_length_semantics": "exported_waypoint_sequence_polyline",
             "trajectory_candidate_optimization": (
-                "multi_candidate_cost" if self.candidates_enabled else "disabled"
+                "candidate_pool" if self.candidates_enabled else "disabled"
             ),
             "trajectory_candidate_types": (
                 ",".join(
@@ -241,28 +184,6 @@ class ActionPointSettings:
                 )
                 if self.candidates_enabled
                 else "branch_sweep"
-            ),
-            "candidate_cost_model": str(self.candidate_cost_model),
-            "execution_sweep_speed_mm_s": float(self.execution_sweep_speed_mm_s),
-            "execution_transfer_speed_mm_s": float(self.execution_transfer_speed_mm_s),
-            "execution_turn_time_s": float(self.execution_turn_time_s),
-            "execution_contact_switch_time_s": float(
-                self.execution_contact_switch_time_s
-            ),
-            "candidate_cost_coverage_loss_weight": float(
-                self.candidate_cost_weights.coverage_loss
-            ),
-            "candidate_cost_path_length_weight": float(
-                self.candidate_cost_weights.path_length
-            ),
-            "candidate_cost_action_complexity_weight": float(
-                self.candidate_cost_weights.action_complexity
-            ),
-            "candidate_cost_overlap_penalty_weight": float(
-                self.candidate_cost_weights.overlap_penalty
-            ),
-            "candidate_coverage_sacrifice_tolerance": float(
-                self.candidate_coverage_sacrifice_tolerance
             ),
         }
 
@@ -313,6 +234,21 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
         # genuine dirt at both route ends.
         "action_points.route_max_points",
         "action_points.route_keep_fraction",
+        # Moved to the decision layer (system/decision_settings.py). A config
+        # that still sets them would otherwise be accepted and silently
+        # ignored -- which is exactly the failure mode this list exists to
+        # prevent: a leftover "choose by cost" config would quietly become
+        # "use the declared carrier".
+        "action_points.candidate_cost_model",
+        "action_points.execution_sweep_speed_mm_s",
+        "action_points.execution_transfer_speed_mm_s",
+        "action_points.execution_turn_time_s",
+        "action_points.execution_contact_switch_time_s",
+        "action_points.candidate_cost_coverage_loss_weight",
+        "action_points.candidate_cost_path_length_weight",
+        "action_points.candidate_cost_action_complexity_weight",
+        "action_points.candidate_cost_overlap_penalty_weight",
+        "action_points.candidate_coverage_sacrifice_tolerance",
     )
     for key in retired_keys:
         if config_get(config, key, None) is not None:
@@ -448,62 +384,6 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
             "/ candidate_lawnmower_enabled / candidate_spiral_enabled, or set "
             "candidates_enabled=false for the skeleton-only baseline"
         )
-    candidate_cost_model = str(
-        config_get(config, "action_points.candidate_cost_model", "normalized_length")
-    )
-    if candidate_cost_model not in ("normalized_length", "execution_time"):
-        raise ValueError(
-            "action_points.candidate_cost_model must be 'normalized_length' "
-            f"or 'execution_time', got {candidate_cost_model!r}"
-        )
-    execution_sweep_speed_mm_s = _optional_float(
-        "action_points.execution_sweep_speed_mm_s",
-        50.0,
-        minimum=1e-6,
-    )
-    execution_transfer_speed_mm_s = _optional_float(
-        "action_points.execution_transfer_speed_mm_s",
-        120.0,
-        minimum=1e-6,
-    )
-    execution_turn_time_s = _optional_float(
-        "action_points.execution_turn_time_s",
-        0.4,
-        minimum=0.0,
-    )
-    execution_contact_switch_time_s = _optional_float(
-        "action_points.execution_contact_switch_time_s",
-        0.25,
-        minimum=0.0,
-    )
-    candidate_cost_coverage_loss_weight = _optional_float(
-        "action_points.candidate_cost_coverage_loss_weight",
-        1.0,
-        minimum=0.0,
-    )
-    candidate_cost_path_length_weight = _optional_float(
-        "action_points.candidate_cost_path_length_weight",
-        0.3,
-        minimum=0.0,
-    )
-    candidate_cost_action_complexity_weight = _optional_float(
-        "action_points.candidate_cost_action_complexity_weight",
-        # The dataclass default is the single source of truth for this
-        # field's value; the resolver only supplies the validation clamp.
-        ActionPointSettings.candidate_cost_action_complexity_weight,
-        minimum=0.0,
-    )
-    candidate_cost_overlap_penalty_weight = _optional_float(
-        "action_points.candidate_cost_overlap_penalty_weight",
-        0.3,
-        minimum=0.0,
-    )
-    candidate_coverage_sacrifice_tolerance = _optional_float(
-        "action_points.candidate_coverage_sacrifice_tolerance",
-        0.001,
-        minimum=0.0,
-        maximum=1.0,
-    )
 
     route_spacing_px = (
         tool_effective_coverage_diameter_mm
@@ -534,14 +414,4 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
         candidate_contour_enabled=candidate_contour_enabled,
         candidate_lawnmower_enabled=candidate_lawnmower_enabled,
         candidate_spiral_enabled=candidate_spiral_enabled,
-        candidate_cost_model=candidate_cost_model,
-        execution_sweep_speed_mm_s=execution_sweep_speed_mm_s,
-        execution_transfer_speed_mm_s=execution_transfer_speed_mm_s,
-        execution_turn_time_s=execution_turn_time_s,
-        execution_contact_switch_time_s=execution_contact_switch_time_s,
-        candidate_cost_coverage_loss_weight=candidate_cost_coverage_loss_weight,
-        candidate_cost_path_length_weight=candidate_cost_path_length_weight,
-        candidate_cost_action_complexity_weight=candidate_cost_action_complexity_weight,
-        candidate_cost_overlap_penalty_weight=candidate_cost_overlap_penalty_weight,
-        candidate_coverage_sacrifice_tolerance=candidate_coverage_sacrifice_tolerance,
     )

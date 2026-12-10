@@ -236,12 +236,17 @@ class TestLoopAblations:
             "A2",
             "A3",
             "A4",
+            "A5",
         }
         assert registry["FULL"].use_history and registry["FULL"].local_correction
         assert registry["A2"].local_correction and not registry["A2"].use_history
         assert registry["A3"].use_history and not registry["A3"].local_correction
-        assert registry["A1"].settings_source == "E00"
-        assert registry["FULL"].settings_source == "E07"
+        # Arms differ in decision preferences only.
+        assert registry["A1"].cost_model == "normalized_length"
+        assert registry["FULL"].cost_model == "execution_time"
+        assert registry["FULL"].ordering == "learned_policy"
+        assert registry["A5"].ordering == "insertion_2opt"
+        assert registry["I3"].pool == "skeleton_only"
         assert registry["X2"].planner == "bcd"
 
     def test_local_and_global_planning_both_converge(self):

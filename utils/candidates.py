@@ -73,7 +73,13 @@ class TrajectoryCandidate:
     selected: bool = False
 
     def candidate_row(self) -> Dict[str, object]:
-        """Compact audit record for ablation exports."""
+        """Compact record of one candidate in the exported pool.
+
+        The record carries only what a consumer needs to score the candidate
+        itself -- geometry-derived area, length and control counts. Ranking
+        fields (cost terms, feasibility, winner) belong to the decision layer
+        and are deliberately absent here.
+        """
 
         return {
             "candidate_type": str(self.candidate_type),
@@ -81,11 +87,16 @@ class TrajectoryCandidate:
             "coverage_pixels": int(
                 np.asarray(self.coverage_mask, dtype=bool).sum()
             ),
+            "footprint_pixels": int(self.footprint_pixels),
             "coverage_ratio": None,
             "length": float(self.path_length_px),
+            "sweep_length": float(self.sweep_length_px),
+            "transfer_length": float(self.transfer_length_px),
+            "turn_count": int(self.turn_count),
+            "contact_switch_count": int(self.contact_switch_count),
             "action_count": int(self.action_count),
             "reposition_count": int(self.reposition_count),
-            "selected": bool(self.selected),
+            "carried": False,
         }
 
 

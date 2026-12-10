@@ -8,6 +8,11 @@
 #              (hence every route) changes.
 #   Pillow     runtime/runner.py, tests (mask loading)
 #   PyYAML     runtime/config_loader.py (experiment configs)
+# The DECISION layer (system/) additionally needs PyTorch, but only to read a
+# learned ordering policy's weight file (system/policy_weights.py). It is listed
+# in environment.yaml rather than here so that a downstream caller importing
+# only PRISM.utils does not have to install torch.
+#
 # opencv-contrib-python (not opencv-python) because the documented thinning
 # fallback lives in cv2.ximgproc, which the contrib build provides.
 numpy>=1.21

@@ -21,6 +21,7 @@ from PRISM.system.actions import (
     MotionAction,
     UnifiedActionSequence,
 )
+from PRISM.system.cost import ExecutionCostModel
 from PRISM.system.expand import expand_route, expand_routes
 from PRISM.utils.planner import action_routes_for_mask
 from PRISM.utils.settings import resolve_action_point_settings
@@ -104,19 +105,19 @@ class MotionActionTests(unittest.TestCase):
                 MotionAction(kind=CONTACT_SWITCH, count=3),
             ]
         )
-        settings = _settings(
-            **{
-                "action_points.candidate_cost_model": "execution_time",
-                "action_points.execution_sweep_speed_mm_s": 10.0,
-                "action_points.execution_transfer_speed_mm_s": 20.0,
-                "action_points.execution_turn_time_s": 1.0,
-                "action_points.execution_contact_switch_time_s": 0.5,
-            }
+        # The controller constants are decision-layer values now, so the model
+        # is constructed directly instead of being resolved from
+        # representation settings.
+        model = ExecutionCostModel(
+            sweep_speed_mm_s=10.0,
+            transfer_speed_mm_s=20.0,
+            turn_time_s=1.0,
+            contact_switch_time_s=0.5,
+            mm_per_px=0.1,
         )
-        # Same arithmetic as the frozen model: 1.0 + 0.2 + 2.0 + 1.5 = 4.7 s.
-        self.assertAlmostEqual(
-            sequence.time_s(settings.execution_cost_model), 4.7, places=9
-        )
+        # 100 px = 10 mm at 10 mm/s -> 1.0 s; 40 px = 4 mm at 20 mm/s -> 0.2 s;
+        # two turns -> 2.0 s; three contact switches -> 1.5 s.
+        self.assertAlmostEqual(sequence.time_s(model), 4.7, places=9)
 
 
 class ExpandRouteTests(unittest.TestCase):
@@ -129,7 +130,12 @@ class ExpandRouteTests(unittest.TestCase):
         sequence = expand_route(routes[0])
         breakdown = dict(routes[0]["path_motion_breakdown"])
         self.assertEqual(sequence.components(), breakdown)
-        self.assertEqual(str(sequence.primitive_type), "area_sweep")
+        # The representation layer declares one carrier; the expander must
+        # report exactly that carrier, never a cost-chosen winner.
+        self.assertEqual(
+            str(sequence.primitive_type),
+            str(routes[0]["trajectory_primitive_type"]),
+        )
 
     def test_geometric_fallback_expands_passes_with_switches(self):
         # An external adapter's route (no persisted decomposition) is
@@ -152,7 +158,10 @@ class ExpandRouteTests(unittest.TestCase):
         self.assertEqual(counts[CONTACT_SWITCH], len(passes))
         self.assertEqual(counts[SWEEP], len(passes))
         self.assertGreaterEqual(counts[TRANSFER], len(passes) - 1)
-        self.assertEqual(str(sequence.primitive_type), "area_sweep")
+        self.assertEqual(
+            str(sequence.primitive_type),
+            str(route["trajectory_primitive_type"]),
+        )
 
     def test_expanded_sweep_length_reproduces_planned_sweep_length(self):
         settings = _settings()
@@ -251,22 +260,21 @@ class ExpandRouteTests(unittest.TestCase):
             [(a.kind, a.length_px, a.count) for a in second.actions],
         )
 
-    def test_execution_time_mode_route_costs_under_the_frozen_model(self):
-        settings = _settings(
-            **{"action_points.candidate_cost_model": "execution_time"}
-        )
+    def test_expanded_route_costs_under_the_frozen_model(self):
+        from PRISM.system.cost import default_execution_model
+
+        settings = _settings()
+        model = default_execution_model(settings)
         routes = action_routes_for_mask(_compact_disk(90), settings)
-        sequence = expand_route(routes[0])
+        sequence = expand_route(routes[0], execution_model=model)
         components = sequence.components()
-        recomputed = settings.execution_cost_model.time_s(
+        recomputed = model.time_s(
             sweep_length_px=components["sweep_length_px"],
             transfer_length_px=components["transfer_length_px"],
             turn_count=int(components["turn_count"]),
             contact_switch_count=int(components["contact_switch_count"]),
         )
-        self.assertAlmostEqual(
-            sequence.time_s(settings.execution_cost_model), recomputed, places=9
-        )
+        self.assertAlmostEqual(sequence.time_s(model), recomputed, places=9)
 
 
 if __name__ == "__main__":

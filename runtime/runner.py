@@ -1,18 +1,24 @@
-"""PRISM run recorder.
+"""PRISM representation run recorder.
 
-`run_experiment` plans every mask in the experiment dataset with the resolved
-settings and records exactly four artifacts under
+`run_experiment` builds the representation for every mask in the experiment
+dataset with the resolved settings and records exactly four artifacts under
 ``results/<exp>/runs/<run_id>/``:
 
     config.yaml       resolved full config (reproduction input)
     provenance.json   PRISM commit + input sha256 + output sha256 + settings
-    per_image.csv     per-image raw evidence (routes/points/coverage/length)
-    summary.json      corpus aggregates + main metrics
+    per_image.csv     per-image representation evidence (targets/pool/points)
+    summary.json      corpus aggregates
+
+What is recorded is representation capacity, not performance: how many
+actionable targets the mask yields, how many candidates each target offers,
+whether the declared carrier route is usable, and how much of the mask the
+pool can reach at all. There is no cost model, no ranking and no acceptance
+metric here -- those belong to the decision layer, which consumes the exported
+candidate pool.
 
 It only computes and records numbers. It never emits a go/no-go or pass/fail
-verdict — acceptance is decided by the analyst reading these files. Inputs that
-cannot be planned (missing path, bad mask, hash mismatch) raise; that is an
-error, not a verdict.
+verdict. Inputs that cannot be planned (missing path, bad mask, hash mismatch)
+raise; that is an error, not a verdict.
 """
 
 from __future__ import annotations
@@ -193,7 +199,7 @@ def run_experiment(
 
     per_image: List[Dict[str, object]] = []
     input_hashes: Dict[str, str] = {}
-    selection_counts: Dict[str, int] = {}
+    primitive_counts: Dict[str, int] = {}
     fallback_route_count = 0
     started = time.time()
 
@@ -213,7 +219,8 @@ def run_experiment(
         exec_length = 0.0
         sweep_length = transfer_length = 0.0
         turn_count = switch_count = 0
-        predicted_time_s = 0.0
+        candidate_count = 0
+        reachable_px = 0
         for route in routes:
             sweep_segments = route.get("planned_sweep_segments", []) or []
             swept |= np.logical_and(
@@ -232,27 +239,24 @@ def run_experiment(
             transfer_length += float(breakdown.get("transfer_length_px", 0.0) or 0.0)
             turn_count += int(breakdown.get("turn_count", 0) or 0)
             switch_count += int(breakdown.get("contact_switch_count", 0) or 0)
-            predicted_time_s += float(
-                settings.execution_cost_model.time_s(
-                    sweep_length_px=float(breakdown.get("sweep_length_px", 0.0) or 0.0),
-                    transfer_length_px=float(
-                        breakdown.get("transfer_length_px", 0.0) or 0.0
-                    ),
-                    turn_count=int(breakdown.get("turn_count", 0) or 0),
-                    contact_switch_count=int(
-                        breakdown.get("contact_switch_count", 0) or 0
-                    ),
-                )
+            # Representation capacity: how many candidate trajectories this
+            # target offered, and the most dirty pixels any single candidate
+            # can reach on it. The second number is the ceiling the decision
+            # layer can buy from this target without changing representation;
+            # it is a max, not a union, because only one candidate is carried.
+            route_candidates = route.get("trajectory_candidates", []) or []
+            candidate_count += len(route_candidates)
+            reachable_px += max(
+                (int(c.get("coverage_pixels", 0) or 0) for c in route_candidates),
+                default=0,
             )
             if route.get("empty_pool_fallback"):
-                # The candidate pool was empty and the skeleton traversal
-                # was exported by fallback. It is not a selection among
-                # candidates, so it is counted separately from the
-                # selection distribution (plan 6.2).
+                # No candidate pool existed for this target; the skeleton
+                # traversal is exported as a declared fallback, not a choice.
                 fallback_route_count += 1
                 continue
-            selected = str(route.get("trajectory_primitive_type", "branch_sweep"))
-            selection_counts[selected] = selection_counts.get(selected, 0) + 1
+            carried = str(route.get("trajectory_primitive_type", "branch_sweep"))
+            primitive_counts[carried] = primitive_counts.get(carried, 0) + 1
 
         dirt = int(binary.sum())
         covered = int(swept.sum())
@@ -262,6 +266,8 @@ def run_experiment(
                 "routes": len(routes),
                 "action_points": points,
                 "segments": segments,
+                "candidate_trajectories": candidate_count,
+                "pool_reachable_px": int(min(reachable_px, dirt)),
                 "route_internal_breaks": breaks,
                 "dirt_px": dirt,
                 "covered_px": covered,
@@ -271,7 +277,6 @@ def run_experiment(
                 "transfer_length_px": round(transfer_length, 3),
                 "turn_count": turn_count,
                 "contact_switch_count": switch_count,
-                "predicted_execution_time_s": round(predicted_time_s, 6),
                 "plan_time_s": round(plan_time_s, 6),
                 "dropped_subthreshold_area_px": int(sum(dropped_areas)),
                 "dropped_subthreshold_component_count": int(len(dropped_areas)),
@@ -285,7 +290,7 @@ def run_experiment(
     per_image_path = run_dir / "per_image.csv"
     _write_per_image(per_image_path, per_image)
     summary_path = run_dir / "summary.json"
-    summary = _summary(experiment, per_image, selection_counts, fallback_route_count)
+    summary = _summary(experiment, per_image, primitive_counts, fallback_route_count)
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2))
     config_path = run_dir / "config.yaml"
     config_path.write_text(_dump_resolved(experiment))
@@ -319,6 +324,8 @@ def _empty_row(image_id: str) -> Dict[str, object]:
         "routes": 0,
         "action_points": 0,
         "segments": 0,
+        "candidate_trajectories": 0,
+        "pool_reachable_px": 0,
         "route_internal_breaks": 0,
         "dirt_px": 0,
         "covered_px": 0,
@@ -328,7 +335,6 @@ def _empty_row(image_id: str) -> Dict[str, object]:
         "transfer_length_px": 0.0,
         "turn_count": 0,
         "contact_switch_count": 0,
-        "predicted_execution_time_s": 0.0,
         "plan_time_s": 0.0,
         "dropped_subthreshold_area_px": 0,
         "dropped_subthreshold_component_count": 0,
@@ -340,6 +346,8 @@ _PER_IMAGE_FIELDS = [
     "routes",
     "action_points",
     "segments",
+    "candidate_trajectories",
+    "pool_reachable_px",
     "route_internal_breaks",
     "dirt_px",
     "covered_px",
@@ -349,7 +357,6 @@ _PER_IMAGE_FIELDS = [
     "transfer_length_px",
     "turn_count",
     "contact_switch_count",
-    "predicted_execution_time_s",
     "plan_time_s",
     "dropped_subthreshold_area_px",
     "dropped_subthreshold_component_count",
@@ -363,10 +370,11 @@ def _write_per_image(path: Path, rows: List[Dict[str, object]]) -> None:
         writer.writerows(rows)
 
 
-def _summary(experiment, rows: List[Dict[str, object]], selection_counts, fallback_route_count: int = 0) -> dict:
+def _summary(experiment, rows: List[Dict[str, object]], primitive_counts, fallback_route_count: int = 0) -> dict:
     dirt = sum(int(r["dirt_px"]) for r in rows)
     covered = sum(int(r["covered_px"]) for r in rows)
     nonempty = [r for r in rows if int(r["dirt_px"]) > 0]
+    reachable = sum(int(r["pool_reachable_px"]) for r in rows)
     return {
         "experiment": experiment.exp_id,
         "title": experiment.title,
@@ -374,20 +382,28 @@ def _summary(experiment, rows: List[Dict[str, object]], selection_counts, fallba
         "nonempty_images": len(nonempty),
         "action_points": sum(int(r["action_points"]) for r in rows),
         "segments": sum(int(r["segments"]) for r in rows),
+        # Representation capacity, the numbers this layer exists to report.
+        "candidate_trajectories": sum(
+            int(r["candidate_trajectories"]) for r in rows
+        ),
+        "candidates_per_route": round(
+            sum(int(r["candidate_trajectories"]) for r in rows)
+            / max(1, sum(int(r["routes"]) for r in rows)),
+            6,
+        ),
+        "pool_reachable_px": reachable,
+        "pool_reachable_ratio": round(reachable / max(1, dirt), 6),
+        "carried_primitive_counts": primitive_counts,
+        "empty_pool_fallback_routes": int(fallback_route_count),
         "route_internal_breaks": sum(int(r["route_internal_breaks"]) for r in rows),
         "execution_length_px": round(sum(float(r["execution_length_px"]) for r in rows), 3),
         "sweep_length_px": round(sum(float(r["sweep_length_px"]) for r in rows), 3),
         "transfer_length_px": round(sum(float(r["transfer_length_px"]) for r in rows), 3),
         "turn_count": sum(int(r["turn_count"]) for r in rows),
         "contact_switch_count": sum(int(r["contact_switch_count"]) for r in rows),
-        "predicted_execution_time_s": round(
-            sum(float(r["predicted_execution_time_s"]) for r in rows), 6
-        ),
         "plan_time_s": round(sum(float(r["plan_time_s"]) for r in rows), 6),
         # Residual the planner cannot act on because it is below the tool
-        # scale. The plan's acceptance threshold must sit above the largest
-        # such residual across scenarios (T_e > F_max), so the corpus
-        # maximum is reported as a number, not as a verdict.
+        # scale. Reported as a number, not as a verdict.
         "dropped_subthreshold_area_px": sum(
             int(r["dropped_subthreshold_area_px"]) for r in rows
         ),
@@ -404,11 +420,6 @@ def _summary(experiment, rows: List[Dict[str, object]], selection_counts, fallba
             float(np.mean([float(r["coverage"]) for r in nonempty])) if nonempty else 0.0,
             6,
         ),
-        "selection_counts": selection_counts,
-        # Routes exported by the empty-pool skeleton fallback rather than by
-        # candidate selection. Reported separately so single-primitive arms
-        # (I0) are not misread as having selected the skeleton.
-        "empty_pool_fallback_routes": int(fallback_route_count),
     }
 
 

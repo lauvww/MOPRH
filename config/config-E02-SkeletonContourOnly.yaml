@@ -1,17 +1,16 @@
-# E02 — skeleton + contour candidates only.
+# E02 — pool composition: skeleton + contour.
 #
-# Reproduces the paper-Table-6 row "骨架+轮廓候选" that has no archived run:
-# skeleton traversal plus the contour-following family, with both area-sweep
-# families (lawnmower / spiral) disabled. Difference from E00 is exactly one
-# settings block; no algorithm code changed.
+# Same representation pipeline as E00 with the two area-sweep families switched
+# off. This is a POOL COMPOSITION arm: it changes which structural
+# alternatives a target is offered, not how they are ranked (PRISM ranks
+# nothing).
 extends: base.yaml
-title: Skeleton + contour candidates only
+title: Candidate pool — skeleton + contour
 hypothesis: >
-  Contour following recovers the compact-stain coverage that the single-point
-  skeleton baseline loses, without the extra waypoints area sweeps introduce.
-  E02 isolates the contour family's contribution; E03 isolates the area
-  families' contribution; E00 (all families) and E01 (skeleton only) are the
-  two endpoints already archived.
+  Contour following adds a representable option on compact targets that the
+  skeleton traversal leaves as a single point, while thin/branched targets
+  keep the skeleton option. The pool reach and candidate count per target are
+  the numbers this arm is for.
 parent: E00
 settings:
   candidate_lawnmower_enabled: false

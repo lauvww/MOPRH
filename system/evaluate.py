@@ -25,7 +25,7 @@ The measures reported, and the questions they answer:
   footprint area outside the reference; without a reference it is undefined
   and reported as ``None`` rather than guessed.
 * ``predicted_execution_time_s`` -- priced by the frozen execution cost
-  model (``utils.weights.ExecutionCostModel``) taken from the same resolved
+  model (``system.cost.ExecutionCostModel``) taken from the same resolved
   settings the planner used, or from an explicitly passed instance. Never a
   method's internal cost function, and never re-declared here.
 
@@ -194,11 +194,11 @@ def evaluate_routes(
         reference_px = int(reference.sum())
 
     route_list = list(routes) if routes is not None else []
-    model = (
-        execution_model
-        if execution_model is not None
-        else settings.execution_cost_model
-    )
+    if execution_model is None:
+        from .cost import default_execution_model
+
+        execution_model = default_execution_model(settings)
+    model = execution_model
     radius_px = float(settings.effective_coverage_diameter_px) / 2.0
 
     footprint = np.zeros(binary.shape, dtype=bool)

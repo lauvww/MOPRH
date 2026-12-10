@@ -1,0 +1,42 @@
+name: PRISM
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+
+variables:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+dependencies:
+  # ===== Python / pip =====
+  - python=3.9.23
+  - pip
+
+  # ===== Core scientific stack（表示层）=====
+  - numpy>=1.26,<2.0
+  - scipy>=1.10
+  - pillow>=10.0
+  - pyyaml>=6.0
+
+  # ===== cv2 的运行时依赖（缺了 import 阶段即段错误）=====
+  - libglvnd
+  - libglib
+
+  # ===== PyTorch（决策层：读取排序策略权重文件）=====
+  - pytorch=2.5.1
+  - pytorch-cuda=12.4
+
+  # ===== Dev / 验证 =====
+  - pytest>=7.4
+  - git
+  - setuptools
+  - wheel
+
+  - pip:
+      # opencv-contrib（不是 opencv-python）：planner 的骨架后备路径需要
+      # cv2.ximgproc.thinning，只有 contrib 构建提供。
+      - opencv-contrib-python==4.10.0.84
+      - scikit-image>=0.19

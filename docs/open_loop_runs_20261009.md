@@ -9,7 +9,7 @@
 
 ## 1. 背景与范围
 
-- **目标**：按《PRISM实验设计》跑齐开环层证据——I0 单一原语臂（E01/E05/E06）、
+- **目标**：按计划书跑齐开环层证据——I0 单一原语臂（E01/E05/E06）、
   部分候选族消融（E02/E03）、完整方法开环规划（E07）、A1 基线（E00）。
 - **输入**：`data/mask_64B`（200 张，val/test 各 100；189 张区域相交导出 mask +
   8 张干净门空 mask + 3 张几何异常未裁）。算法、设置、工具标定七臂一致，
@@ -133,10 +133,10 @@ E06 的 0.6493 是"能面积就面积、不能就骨架"的**混合策略**成�
 
 ```bash
 # 单臂（run_id 缺省为时间戳，自动成为该实验最新 run）
-/070054/Ground_SAM/.conda/bin/python main.py run E00
+./.conda/bin/python main.py run --exp E00
 
 # 两臂对比（点估计 + 配对差值 + 分组 bootstrap 区间）
-/070054/Ground_SAM/.conda/bin/python main.py compare E00 E07
+./.conda/bin/python main.py compare E00 E07
 ```
 
 配置：`config/config-E00..E07-*.yaml`（E05/E06/E07 为本次新增，均

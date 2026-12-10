@@ -128,8 +128,10 @@ def _mask_geometry(
                 dict(primitive)
                 for primitive in (route.get("motion_primitives", []) or [])
             ]
-            # Task-aware trajectory selection audit: which candidate won,
-            # what it planned, and what the alternatives would have cost.
+            # Carried trajectory record: which candidate the representer
+            # declared, what it plans, and the data-only pool rows. The
+            # candidate OBJECTS are stripped here because they carry arrays --
+            # an in-process decision layer reads them off the route directly.
             instance["trajectory_primitive_type"] = str(
                 route.get("trajectory_primitive_type", "branch_sweep")
             )

@@ -76,8 +76,10 @@ class TurnCountingTests(unittest.TestCase):
         self.assertGreater(polyline_turn_count(points), 0)
 
     def test_real_contour_routes_are_not_turn_dominated(self):
-        experiment = _experiment("E07")
-        model = experiment.settings.execution_cost_model
+        from PRISM.system.cost import default_execution_model
+
+        experiment = _experiment("E00")
+        model = default_execution_model(experiment.settings)
         checked = 0
         for _, mask in _fixture_masks():
             for route in action_routes_for_mask(mask, experiment.settings):
@@ -113,7 +115,7 @@ class SkeletonDecompositionTests(unittest.TestCase):
                 for row in route.get("trajectory_candidates") or []:
                     if row.get("candidate_type") != "branch_sweep":
                         continue
-                    if not row.get("selected"):
+                    if not row.get("carried"):
                         continue
                     # The selected skeleton candidate is costed on exactly
                     # the length the route exports -- no second billing of
@@ -127,7 +129,7 @@ class SkeletonDecompositionTests(unittest.TestCase):
         self.assertGreater(checked, 0)
 
     def test_transfer_is_a_strict_part_of_the_route(self):
-        experiment = _experiment("E07")
+        experiment = _experiment("E00")
         radius = float(experiment.settings.effective_coverage_diameter_px) / 2.0
         for _, mask in _fixture_masks():
             for route in action_routes_for_mask(mask, experiment.settings):
@@ -264,17 +266,21 @@ class RunnerRecordingTests(unittest.TestCase):
                 "transfer_length_px",
                 "turn_count",
                 "contact_switch_count",
-                "predicted_execution_time_s",
+                "candidate_trajectories",
+                "pool_reachable_px",
                 "plan_time_s",
                 "dropped_subthreshold_area_px",
                 "dropped_subthreshold_component_count",
             ):
                 self.assertIn(column, rows[0])
+            # The representation recorder never prices execution: that is the
+            # decision layer's job and has no column here.
+            self.assertNotIn("predicted_execution_time_s", rows[0])
             summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
             # The area-only arm falls back to the skeleton on thin targets;
-            # those routes must not appear as branch_sweep selections.
+            # those routes must not be reported as carried area sweeps.
             self.assertGreater(summary["empty_pool_fallback_routes"], 0)
-            self.assertNotIn("branch_sweep", summary["selection_counts"])
+            self.assertIn("carried_primitive_counts", summary)
             provenance = json.loads(
                 (run_dir / "provenance.json").read_text(encoding="utf-8")
             )

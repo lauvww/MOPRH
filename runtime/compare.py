@@ -53,18 +53,19 @@ def _load_summary(repo_root: Path, exp_id: str, run_id: Optional[str]) -> dict:
     return data
 
 
+# Representation-capacity metrics only. Performance metrics (coverage,
+# execution time) come from the decision layer's evaluator, not from the
+# representation runner, so comparing representation runs must not pretend
+# they are commensurable.
 _METRICS = [
     ("corpus_coverage", "coverage", 6),
     ("mean_image_coverage", "mean_img_cov", 6),
     ("action_points", "points", 0),
     ("segments", "segments", 0),
+    ("candidate_trajectories", "candidates", 0),
+    ("candidates_per_route", "cand_per_route", 3),
+    ("pool_reachable_ratio", "pool_reach", 6),
     ("route_internal_breaks", "breaks", 0),
-    ("execution_length_px", "exec_len", 1),
-    ("sweep_length_px", "sweep_len", 1),
-    ("transfer_length_px", "transfer_len", 1),
-    ("turn_count", "turns", 0),
-    ("contact_switch_count", "switches", 0),
-    ("predicted_execution_time_s", "pred_time_s", 2),
     ("plan_time_s", "plan_time_s", 3),
     ("max_dropped_subthreshold_area_px", "max_subthresh_px", 0),
 ]
@@ -73,12 +74,8 @@ _METRICS = [
 _PAIRWISE_METRICS = [
     ("coverage", "coverage", 6),
     ("action_points", "points", 0),
-    ("execution_length_px", "exec_len", 1),
-    ("sweep_length_px", "sweep_len", 1),
-    ("transfer_length_px", "transfer_len", 1),
-    ("turn_count", "turns", 0),
-    ("contact_switch_count", "switches", 0),
-    ("predicted_execution_time_s", "pred_time_s", 2),
+    ("candidate_trajectories", "candidates", 0),
+    ("pool_reachable_px", "pool_reach_px", 0),
     ("plan_time_s", "plan_time_s", 3),
 ]
 
@@ -257,7 +254,10 @@ def compare_experiments(
     for exp_id in exp_ids:
         s = summaries[exp_id]
         print(f"{exp_id}: {s.get('title', '')}  [{s['_run_dir']}]")
-        print(f"    selection_counts = {s.get('selection_counts', {})}")
+        print(
+            f"    carried_primitive_counts = "
+            f"{s.get('carried_primitive_counts', {})}"
+        )
         if s.get("empty_pool_fallback_routes"):
             print(
                 f"    empty_pool_fallback_routes = "

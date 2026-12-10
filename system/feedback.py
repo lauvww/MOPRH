@@ -4,8 +4,9 @@ One loop skeleton serves every closed-loop arm; the arms differ only in
 the registered ``LoopMethod`` flags, never in code paths (the project's
 no-per-experiment-branching discipline):
 
-- selection source: E00 scoring / E07 execution-time scoring /
-  skeleton-only pool / shape-rule routing;
+- selection source: the joint planner's arbitration over PRISM's candidate
+  pool, with either the length-normalised cost or the execution-time cost;
+  single-family arms restrict the pool instead of bypassing arbitration;
 - history: disable candidate families whose observed post-round residue
   exceeds the frozen floor (the full method's cross-round effectiveness
   use; A2 removes it);
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -41,12 +43,25 @@ from PRISM.system.shape_rules import (
     load_rule_table,
     morphology_bucket,
 )
-from PRISM.utils.candidates import path_motion_breakdown
-from PRISM.utils.planner import action_routes_for_mask
 from PRISM.utils.settings import ActionPointSettings
+
+from PRISM.system.decision_settings import (
+    DecisionSettings,
+    resolve_decision_settings,
+)
+from PRISM.system.plan import plan_joint
 
 # Frozen protocol constants (registered in docs/baselines.md).
 HISTORY_RESIDUE_FLOOR = 0.25
+
+# Where the learned ordering policy's weights live. Treated as data: the
+# training project is retired, only the checkpoint survives.
+DEFAULT_POLICY_CHECKPOINT = (
+    Path(__file__).resolve().parents[1]
+    / "checkpoints"
+    / "ATSP"
+    / "epoch_199.ckpt"
+)
 # Disableable families at route granularity: route dicts record the chosen
 # candidate type ("branch_sweep" / "contour_follow" / "area_sweep"); lawnmower
 # and spiral share the area_sweep type, so the area family is disabled as a
@@ -61,7 +76,17 @@ class LoopMethod:
 
     name: str
     planner: str = "prism"  # "prism" | "bcd"
-    settings_source: str = "E00"  # "E00" | "E07" | "skeleton_only"
+    # Which decision cost the arbiter uses: "normalized_length" is the
+    # normalised path-length term, "execution_time" the frozen controller
+    # model. The pool itself (which families exist) is a representation
+    # setting and stays on the resolved settings.
+    cost_model: str = "normalized_length"
+    # Sequencing method: "insertion_2opt" (deterministic baseline) or
+    # "learned_policy" (the trained ordering policy's weights).
+    ordering: str = "insertion_2opt"
+    # Representation switch for the arm: "full" keeps every candidate family,
+    # "skeleton_only" turns candidate generation off entirely.
+    pool: str = "full"
     use_history: bool = False
     local_correction: bool = False
     shape_rules: bool = False
@@ -72,7 +97,9 @@ class LoopMethod:
         return {
             "name": self.name,
             "planner": self.planner,
-            "settings_source": self.settings_source,
+            "cost_model": self.cost_model,
+            "ordering": self.ordering,
+            "pool": self.pool,
             "use_history": self.use_history,
             "local_correction": self.local_correction,
             "shape_rules": self.shape_rules,
@@ -86,29 +113,50 @@ def loop_method_registry() -> Dict[str, LoopMethod]:
 
     return {
         # Baselines
-        "I1": LoopMethod("I1", settings_source="E00", feedback=False),
-        "I2": LoopMethod("I2", settings_source="E00"),
-        "I3": LoopMethod("I3", settings_source="skeleton_only"),
+        "I1": LoopMethod("I1", cost_model="normalized_length", feedback=False),
+        "I2": LoopMethod("I2", cost_model="normalized_length"),
+        "I3": LoopMethod(
+            "I3", cost_model="normalized_length", pool="skeleton_only"
+        ),
         "I4": LoopMethod(
-            "I4", settings_source="E00", shape_rules=True, local_correction=True
+            "I4",
+            cost_model="normalized_length",
+            shape_rules=True,
+            local_correction=True,
         ),
         "X2": LoopMethod("X2", planner="bcd"),
-        # Full method: execution-time selection + history + local correction.
+        # Full method: execution-time cost + history + local correction, with
+        # the learned ordering policy doing the sequencing.
         "FULL": LoopMethod(
-            "FULL", settings_source="E07", use_history=True, local_correction=True
+            "FULL",
+            cost_model="execution_time",
+            ordering="learned_policy",
+            use_history=True,
+            local_correction=True,
         ),
-        # Ablations of the full method.
+        # Ablations of the full method, one factor at a time.
         "A1": LoopMethod(
-            "A1", settings_source="E00", use_history=True, local_correction=True
+            "A1",
+            cost_model="normalized_length",
+            use_history=True,
+            local_correction=True,
         ),
-        "A2": LoopMethod("A2", settings_source="E07", local_correction=True),
-        "A3": LoopMethod("A3", settings_source="E07", use_history=True),
+        "A2": LoopMethod("A2", cost_model="execution_time", local_correction=True),
+        "A3": LoopMethod("A3", cost_model="execution_time", use_history=True),
         "A4": LoopMethod(
             "A4",
-            settings_source="E07",
+            cost_model="execution_time",
             use_history=True,
             local_correction=True,
             feedback=False,
+        ),
+        # Ordering ablation: everything as FULL but with the baseline sequencer.
+        "A5": LoopMethod(
+            "A5",
+            cost_model="execution_time",
+            ordering="insertion_2opt",
+            use_history=True,
+            local_correction=True,
         ),
     }
 
@@ -174,15 +222,28 @@ def _component_crops(mask: np.ndarray) -> List[Tuple[np.ndarray, int, int]]:
 
 
 def _plan_prism_whole(
-    mask: np.ndarray, settings: ActionPointSettings
+    mask: np.ndarray,
+    settings: ActionPointSettings,
+    decision: Optional[DecisionSettings] = None,
+    policy_checkpoint=None,
 ) -> List[Dict[str, object]]:
-    return list(action_routes_for_mask(mask, settings))
+    """Whole-residual planning through the joint decision layer."""
+
+    routes, _ = plan_joint(
+        mask,
+        settings,
+        decision or resolve_decision_settings({}, settings),
+        policy_checkpoint=policy_checkpoint,
+    )
+    return routes
 
 
 def _plan_prism_components(
     mask: np.ndarray,
     settings: ActionPointSettings,
     family_for_component=None,
+    decision: Optional[DecisionSettings] = None,
+    policy_checkpoint=None,
 ) -> List[Dict[str, object]]:
     """Local correction: plan each residual component on its own.
 
@@ -199,9 +260,18 @@ def _plan_prism_components(
             family = family_for_component(crop)
             if family is not None:
                 component_settings = _with_single_family(settings, family)
-        planned = _plan_prism_whole(crop, component_settings)
+        planned = _plan_prism_whole(
+            crop, component_settings, decision, policy_checkpoint
+        )
         for route in planned:
             routes.append(_offset_route(route, dx, dy))
+    # Each component was planned in its own frame, so the planner numbered its
+    # routes from zero. Renumber globally: downstream expanders key the unified
+    # action representation on these ids, and duplicates would collide there.
+    for position, route in enumerate(routes):
+        route["instance_id"] = int(position)
+        route["region_index"] = int(position + 1)
+        route["sequence_index"] = int(position)
     return routes
 
 
@@ -225,8 +295,9 @@ def _route_predicted_time_s(
     route: Dict[str, object], settings: ActionPointSettings
 ) -> float:
     from PRISM.system.expand import expand_route
+    from PRISM.system.cost import default_execution_model
 
-    model = settings.execution_cost_model
+    model = default_execution_model(settings)
     radius = float(settings.effective_coverage_diameter_px) / 2.0
     sequence = expand_route(route, execution_model=model, turn_run_px=radius)
     return float(sequence.time_s(model))
@@ -442,6 +513,18 @@ def run_loop(
             round_settings, disabled_families = _history_settings(
                 state, settings, round_index - 1
             )
+        # Decision preferences for this arm: what a candidate costs, and how
+        # targets are sequenced. Both live outside the representation layer.
+        round_decision = resolve_decision_settings(
+            {"decision": {"candidate_cost_model": method.cost_model}},
+            round_settings,
+        )
+        policy_checkpoint = (
+            DEFAULT_POLICY_CHECKPOINT
+            if method.ordering == "learned_policy"
+            and DEFAULT_POLICY_CHECKPOINT.is_file()
+            else None
+        )
 
         rule_table = load_rule_table() if method.shape_rules else None
         if method.planner == "bcd":
@@ -453,11 +536,23 @@ def run_loop(
                 family_for_component=lambda crop: family_for_bucket(
                     morphology_bucket(crop), rule_table
                 ),
+                decision=round_decision,
+                policy_checkpoint=policy_checkpoint,
             )
         elif method.local_correction:
-            routes = _plan_prism_components(perceived, round_settings)
+            routes = _plan_prism_components(
+                perceived,
+                round_settings,
+                decision=round_decision,
+                policy_checkpoint=policy_checkpoint,
+            )
         else:
-            routes = _plan_prism_whole(perceived, round_settings)
+            routes = _plan_prism_whole(
+                perceived,
+                round_settings,
+                round_decision,
+                policy_checkpoint,
+            )
 
         if not routes:
             stop_reason = "no_routes"
