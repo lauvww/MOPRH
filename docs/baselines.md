@@ -74,9 +74,30 @@
 - **影响**：`action_complexity` 权重的默认值是 0.0，因此默认选路不受影响；
   只有显式打开该权重的消融会看到差异。
 
-## 外部基线与共同评价器（system/ 层，计划 4.2 X1/X3/X4 与 2.1/8.1）
+## M8：排序输入从伪坐标/质心改为真实端点位姿（2026-12-09）
 
-### X1：BCD 分解＋往复覆盖（system/baselines/bcd.py）
+- **旧**：`ordering_policy._decode()` 用 `torch.arange(n)*2π/n` 生成圆周伪坐标喂给
+  编码器的方向特征分支；`system/plan.build_transfer_matrix` 用目标 bbox 质心的直线
+  距离 + 一次接触切换定价转移，没有转向项，也没有 entry/exit 之分。
+- **新**：`system/ordering_input.py` 从路线导出的 sweep 折线取真实 `entry_pose`
+  （首个 sweep 点 + 离开该点的朝向）与 `exit_pose`（末个 sweep 点 + 到达该点的朝向），
+  朝向由相邻点方向算出；`D[i,j] = |exit_i → entry_j|`（直线上界，标注
+  `straight_line_geometric_lower_bound`），`T[i,j]` 用冻结 `ExecutionCostModel` 定价
+  （转移行程 + 超过阈值的转向一次 + 一次接触切换），`Phi[i,j]` 与
+  `DeltaHeading[i,j]` 分开保存；目标自身清洁时间单列 `internal_time_s` 且每次访问只计一次。
+- **路径开口**：`order_cost` / `path_time_s` 默认开放路径（不强制返回），`closed=True`
+  才追加一段回程。旧实现的质心距离 + 接触切换本身就是开口的，但从未把「不返回」写成
+  契约；现在写成契约并有测试钉住。
+- **影响**：同图同设置下目标顺序会变，因此跨目标吸收结果会变；`tests/test_archive_replay.py`
+  已按新行为重锚（coverage/routes/dirt 三个字段与旧锚逐字节相同，只有 `action_points`
+  随吸收变化）。`system/plan.build_transfer_matrix` 保留同名入口但语义改为真实端点矩阵。
+- **策略侧**：`OrderingPolicy.tour()` 现在要求显式 `coords`（毫米、真实相对布局），
+  圆周布局只保留在 `standardize_coords=False` 的复现臂里。checkpoint 未改、无新增参数。
+- **日期**：2026-12-09。详见 `docs/input_representation_fix.md`。
+
+---
+
+## 外部基线与共同评价器（system/ 层，计划 4.2 X1/X3/X4 与 2.1/8.1）### X1：BCD 分解＋往复覆盖（system/baselines/bcd.py）
 
 - **为什么不是配置**：经典覆盖规划是另一台规划器，不是 PRISM 候选族组合，settings 无法表达；按 AGENTS.md 纪律在 `system/baselines/` 实现为适配器，`utils/` 零改动。
 - **实现**：栅格 BCD（扫描线区间数变化处切单元）+ 单元内按工具间距往复；通行线逐 run 裁剪（不越孔、不越脏污边界）；每 8 连通组件一条 route；**无目标过滤**（小于 8mm² 也规划——目标过滤是 PRISM consolidation 层的事，基线规划给定的一切）。docstring 明确标注为**适配实现**（Choset 2000），非复现。

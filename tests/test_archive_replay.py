@@ -42,25 +42,30 @@ from PRISM.system.plan import plan_joint
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DATASET = _REPO_ROOT / "data" / "mask_64B"
 
-# Re-pinned 2026-12-09 on the decision layer. The previous anchor (an E00 runner
-# row of run 20261018-004126) belonged to the pre-split planner and cannot be
-# reproduced by design: coverage there came from a carrier chosen by cost and
-# from cross-target swept credit, both of which now live in ``system/``.
+# Re-pinned 2026-12-09 (second time, same day) on the sequencing input change.
 #
-# The numbers below are a useful sanity check on the split itself. Carrying the
-# representation layer's DECLARED carrier alone gives coverage 0.710 / 0.176 /
-# 0.740 on these three masks (the skeleton point on a compact stain). Running
-# the decision layer -- arbitration first, then sequencing -- restores
-# 0.9927 / 0.9979 / 0.9847, matching the archived pre-split E00 run to within
-# 5e-5. Coverage is produced by the decision, not by the representation, and this
-# anchor is what pins that.
+# The previous pin (this block, coverage 0.9927 / 0.9979 / 0.9847) was taken
+# while sequencing priced a target transfer as "distance between bounding-box
+# centroids + one contact engagement". Sequencing now uses the route's real
+# entry/exit poses, prices the transfer with the frozen model (travel + one
+# payable turn + engagement), bills each target's cleaning exactly once, and
+# keeps the path open. Because the *order* changes, the absorption outcome
+# changes: a target may be swept earlier by a neighbour's footprint and thus
+# absorbed, so the number of surviving action points moves.
+#
+# What did NOT change is the point of this anchor: route count, dirt area and
+# footprint coverage are byte-identical to the previous pin on all three masks
+# (0.9927 / 0.9979 / 0.9847). Only `action_points` moved (19->2, 5->6), which is
+# exactly the quantity absorption governs. If coverage had moved, this would be
+# a representation or arbitration change, not a sequencing one -- and the note
+# would have to say that instead.
 _FROZEN = [
     (
         "val/179-20260811",
         "6a1e8289f1de8e9ea94dda75f3671d22300cdf3de73ea31784c5a678758ecd0e",
         {
             "routes": 8,
-            "action_points": 5,
+            "action_points": 6,
             "dirt_px": 1188719,
             "covered_px": 1180039,
         },
@@ -80,7 +85,7 @@ _FROZEN = [
         "6cbc9819a37038de5f0d0ebc4e19cf45615ee896b143bf957f8d3f35f7b1b72f",
         {
             "routes": 21,
-            "action_points": 19,
+            "action_points": 2,
             "dirt_px": 2549782,
             "covered_px": 2510755,
         },

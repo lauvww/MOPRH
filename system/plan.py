@@ -32,6 +32,14 @@ from PRISM.utils.settings import ActionPointSettings
 from PRISM.utils.workspace import local_tool_coverage
 
 from .cost import ExecutionCostModel, default_execution_model
+from .ordering_input import (
+    TerminalPose,
+    TransitionMatrices,
+    build_transition_matrices,
+    extract_route_terminals,
+    path_time_s,
+    visit_positions_mm,
+)
 from .selection import feasible_indices, score_row, select_index
 from .decision_settings import DecisionSettings, resolve_decision_settings
 from .ordering_policy import OrderingPolicy
@@ -51,7 +59,14 @@ class CandidateScore:
 
 @dataclass
 class TargetDecision:
-    """One target after arbitration."""
+    """One target after arbitration.
+
+    ``entry_pose`` / ``exit_pose`` are the visit's real terminal poses in image
+    pixels: where the tool engages, where it disengages, and the heading of the
+    motion at each end. They come from the route's exported sweep geometry
+    (``pose_source`` names the field), never from a region centre. ``None``
+    means the geometry carried no direction at all -- visible, not guessed.
+    """
 
     region_index: int
     target_area_px: int
@@ -66,6 +81,27 @@ class TargetDecision:
     # True when the target had no candidate pool and the representation
     # layer's declared skeleton fallback is the only option.
     declared_only: bool = False
+    entry_pose: Optional[TerminalPose] = None
+    exit_pose: Optional[TerminalPose] = None
+    pose_source: str = "unknown"
+
+    def entry_pose_or_centroid(self) -> TerminalPose:
+        if self.entry_pose is not None:
+            return self.entry_pose
+        return TerminalPose(
+            x_px=float(self.centroid_xy[0]),
+            y_px=float(self.centroid_xy[1]),
+            heading_rad=None,
+        )
+
+    def exit_pose_or_centroid(self) -> TerminalPose:
+        if self.exit_pose is not None:
+            return self.exit_pose
+        return TerminalPose(
+            x_px=float(self.centroid_xy[0]),
+            y_px=float(self.centroid_xy[1]),
+            heading_rad=None,
+        )
 
 
 def arbitrate_target(
@@ -141,7 +177,8 @@ def arbitrate_target(
         0.5 * (float(bbox[0]) + float(bbox[2])),
         0.5 * (float(bbox[1]) + float(bbox[3])),
     )
-    return TargetDecision(
+    entry, exit_pose, pose_source = extract_route_terminals(route)
+    item = TargetDecision(
         region_index=int(route.get("region_index", -1)),
         target_area_px=target_area,
         uncovered_px=uncovered,
@@ -152,44 +189,136 @@ def arbitrate_target(
         turn_count=int(row.get("turn_count", 0) or 0),
         contact_switch_count=int(row.get("contact_switch_count", 0) or 0),
         centroid_xy=centroid,
+        entry_pose=entry,
+        exit_pose=exit_pose,
+        pose_source=pose_source,
     )
+    return item
+
+
+def refresh_decision_geometry(
+    item: TargetDecision,
+    route: Dict[str, object],
+) -> TargetDecision:
+    """Re-read one decision's motion fields from the route that will execute.
+
+    Arbitration scores *candidate rows*; sequencing must describe the motion
+    that actually runs. When the arbiter picks a non-declared pool member the
+    planner rebuilds the route, and the exported geometry -- sweep/transfer/
+    turn/contact-switch components and the terminal poses -- then belongs to
+    the rebuilt route. Reading it from there keeps one source of truth and
+    stops the sequencer from pricing a candidate that was not selected.
+
+    The candidate scores stay exactly as arbitration produced them: they are
+    the audit record of *why* this member won, not a description of the motion.
+    """
+
+    breakdown = route.get("path_motion_breakdown") or {}
+    bbox = route.get("bbox_xyxy") or route.get("path_bbox_xyxy") or [0, 0, 1, 1]
+    entry, exit_pose, pose_source = extract_route_terminals(route)
+    item.sweep_length_px = float(breakdown.get("sweep_length_px", 0.0) or 0.0)
+    item.transfer_length_px = float(breakdown.get("transfer_length_px", 0.0) or 0.0)
+    item.turn_count = int(breakdown.get("turn_count", 0) or 0)
+    item.contact_switch_count = int(breakdown.get("contact_switch_count", 0) or 0)
+    item.centroid_xy = (
+        0.5 * (float(bbox[0]) + float(bbox[2])),
+        0.5 * (float(bbox[1]) + float(bbox[3])),
+    )
+    item.entry_pose = entry
+    item.exit_pose = exit_pose
+    item.pose_source = pose_source
+    return item
+
+
+def _decision_model(
+    decision: DecisionSettings, settings: ActionPointSettings
+) -> ExecutionCostModel:
+    return decision.execution_model or default_execution_model(settings)
+
+
+def internal_time(
+    item: TargetDecision,
+    model: ExecutionCostModel,
+) -> float:
+    """Local cleaning time of one target's chosen candidate.
+
+    Billed once per visit. A target's own sweep must never appear in a
+    transition: moving from i to j costs travel, turning and one contact
+    engagement, not a second copy of i's or j's cleaning.
+
+    ``transfer_length_px`` is the candidate's *internal* inter-pass transfer
+    (the repositioning between its own passes), so it belongs here, with the
+    sweep. Inter-target travel is a transition and is priced separately.
+    """
+
+    return float(
+        model.time_s(
+            sweep_length_px=float(item.sweep_length_px),
+            transfer_length_px=float(item.transfer_length_px),
+            turn_count=int(item.turn_count),
+            contact_switch_count=int(item.contact_switch_count),
+        )
+    )
+
+
+def decision_transition_matrices(
+    decisions: Sequence[TargetDecision],
+    decision: DecisionSettings,
+    settings: ActionPointSettings,
+) -> TransitionMatrices:
+    """Transition matrices over the visits' real terminal poses.
+
+    Each visit contributes its own entry and exit pose; the matrices are
+    asymmetric and carry distance, time, bearing and heading delta separately.
+    """
+
+    model = _decision_model(decision, settings)
+    entries = [item.entry_pose_or_centroid() for item in decisions]
+    exits = [item.exit_pose_or_centroid() for item in decisions]
+    return build_transition_matrices(entries, exits, model)
 
 
 def order_cost(
     decisions: Sequence[TargetDecision],
     decision: DecisionSettings,
     settings: ActionPointSettings,
+    *,
+    order: Optional[Sequence[int]] = None,
+    closed: bool = False,
+    depot_pose: Optional[TerminalPose] = None,
 ) -> float:
-    """Predicted execution time of a chosen order, including target transfers.
+    """Predicted execution time of one visit order.
 
-    Two terms the representation layer never prices: the move from one target
-    to the next, and the extra contact engagement that starting a new target
-    requires. Together they are the part of the schedule sequencing can change.
+    Two terms the representation layer never prices: the move from one visit to
+    the next (travel + turn + contact engagement at the real exit/entry poses)
+    and the target's own cleaning, billed exactly once.
+
+    Paths are **open** by default: the sequence starts at a fixed pose (the
+    arm's home pose, or the first target when no depot is known) and ends after
+    the last target. Nothing is appended to bring the tool back, because
+    returning home is not part of the cleaning task and charging it would make
+    every ordering look worse by the same invented amount. ``closed=True``
+    adds exactly one closing leg when a caller genuinely needs a loop.
     """
 
-    model = decision.execution_model or default_execution_model(settings)
-    total = 0.0
-    previous: Optional[Tuple[float, float]] = None
-    for item in decisions:
-        total += model.time_s(
-            sweep_length_px=item.sweep_length_px,
-            transfer_length_px=item.transfer_length_px,
-            turn_count=item.turn_count,
-            contact_switch_count=item.contact_switch_count,
-        )
-        if previous is not None:
-            travel = math.hypot(
-                item.centroid_xy[0] - previous[0],
-                item.centroid_xy[1] - previous[1],
-            )
-            total += model.time_s(
-                sweep_length_px=0.0,
-                transfer_length_px=travel,
-                turn_count=0,
-                contact_switch_count=0,
-            ) + model.contact_switch_time_s
-        previous = item.centroid_xy
-    return float(total)
+    if not decisions:
+        return 0.0
+    model = _decision_model(decision, settings)
+    matrices = decision_transition_matrices(decisions, decision, settings)
+    internal = np.array(
+        [internal_time(item, model) for item in decisions], dtype=np.float64
+    )
+    sequence = (
+        list(range(len(decisions))) if order is None else [int(i) for i in order]
+    )
+    return path_time_s(
+        sequence,
+        internal,
+        matrices,
+        model,
+        depot_pose=depot_pose,
+        closed=closed,
+    )
 
 
 def build_transfer_matrix(
@@ -197,34 +326,31 @@ def build_transfer_matrix(
     decision: DecisionSettings,
     settings: ActionPointSettings,
 ) -> List[List[float]]:
-    """Predicted target-to-target transition time, as an asymmetric matrix.
+    """Predicted visit-to-visit transition time, as an asymmetric matrix.
 
     This is the bridge between the cleaning problem and an ordering solver: the
-    solver only needs "how bad is it to go from i to j", and that number is
-    produced here by the frozen execution cost model (travel at transfer speed
-    plus one contact engagement). The matrix is asymmetric on purpose -- a
-    candidate's entry and exit points differ, so leaving i for j is not the
-    same motion as leaving j for i.
+    solver needs "how bad is it to go from i to j", and that number is produced
+    by the frozen execution cost model from the real exit/entry poses. The
+    matrix is asymmetric on purpose -- a visit's entry and exit poses differ, so
+    leaving i for j is not the same motion as leaving j for i -- and it contains
+    transfers only, never a target's own cleaning time.
+
+    The zero diagonal is "no move", not a free transition.
     """
 
-    model = decision.execution_model or default_execution_model(settings)
-    size = len(decisions)
-    matrix = [[0.0] * size for _ in range(size)]
-    for i in range(size):
-        for j in range(size):
-            if i == j:
-                continue
-            travel = math.hypot(
-                decisions[j].centroid_xy[0] - decisions[i].centroid_xy[0],
-                decisions[j].centroid_xy[1] - decisions[i].centroid_xy[1],
-            )
-            matrix[i][j] = model.time_s(
-                sweep_length_px=0.0,
-                transfer_length_px=travel,
-                turn_count=0,
-                contact_switch_count=1,
-            )
-    return matrix
+    return decision_transition_matrices(decisions, decision, settings).time_s.tolist()
+
+
+def _identity_indices(pool: Sequence[TargetDecision]) -> Dict[int, int]:
+    """Position of each decision in ``pool``, keyed by object identity.
+
+    ``TargetDecision`` is a dataclass with list-valued fields, so ``list.index``
+    would both be quadratic and compare whatever the fields happen to hold.
+    Positions are about *which object* sits where, so identity is the right
+    key.
+    """
+
+    return {id(item): index for index, item in enumerate(pool)}
 
 
 def order_with_policy(
@@ -234,19 +360,23 @@ def order_with_policy(
     settings: ActionPointSettings,
     *,
     seed: int = 0,
+    start: int = 0,
 ) -> List[TargetDecision]:
     """Order targets with the trained constructive policy.
 
     The policy answers only "in what order"; every cost it sees was produced by
-    the frozen execution model, so a policy that ranks badly is measurable
-    rather than silently authoritative.
+    the frozen execution model, and its coordinate input is the real relative
+    layout of the visits in millimetres. A policy that ranks badly is therefore
+    measurable rather than silently authoritative.
     """
 
     if len(decisions) <= 2:
         return sorted(decisions, key=lambda d: d.region_index)
-    matrix = build_transfer_matrix(decisions, decision, settings)
+    model = _decision_model(decision, settings)
+    matrices = decision_transition_matrices(decisions, decision, settings)
+    coords = visit_positions_mm(matrices.entry_poses, matrices.exit_poses, model)
     policy = OrderingPolicy.from_checkpoint(checkpoint_path)
-    order = policy.tour(matrix, seed=seed)
+    order = policy.tour(matrices.time_s, coords=coords, seed=seed, start=start)
     return [decisions[index] for index in order]
 
 
@@ -256,32 +386,51 @@ def improve_order(
     settings: ActionPointSettings,
     *,
     max_rounds: int = 8,
+    depot_pose: Optional[TerminalPose] = None,
 ) -> List[TargetDecision]:
-    """Nearest-neighbour insertion + 2-opt over the target order.
+    """Nearest-neighbour insertion + 2-opt over the visit order.
 
-    Both steps minimise the full order cost (travel + engagement), not travel
-    alone. Deterministic: ties break on ``region_index``.
+    Both steps minimise the full open-path order cost (transitions plus each
+    target's cleaning billed once), not travel alone. Deterministic: ties break
+    on ``region_index``.
     """
 
     remaining = sorted(decisions, key=lambda d: d.region_index)
     if len(remaining) <= 1:
         return list(remaining)
+    model = _decision_model(decision, settings)
+    matrices = decision_transition_matrices(decisions, decision, settings)
+    internal = np.array(
+        [internal_time(item, model) for item in decisions], dtype=np.float64
+    )
+    positions = _identity_indices(decisions)
+
+    def cost_of(sequence: Sequence[TargetDecision]) -> float:
+        return path_time_s(
+            [positions[id(item)] for item in sequence],
+            internal,
+            matrices,
+            model,
+            depot_pose=depot_pose,
+        )
+
     ordered: List[TargetDecision] = [remaining.pop(0)]
     while remaining:
         best_key: Optional[Tuple[float, int]] = None
         best_item: Optional[TargetDecision] = None
         for item in remaining:
-            cost = order_cost(list(ordered) + [item], decision, settings)
-            key = (cost, item.region_index)
+            cost = cost_of(list(ordered) + [item])
+            key = (cost, int(item.region_index))
             if best_key is None or key < best_key:
                 best_key, best_item = key, item
+        assert best_item is not None  # remaining is non-empty
         ordered.append(best_item)
         remaining.remove(best_item)
 
     improved, rounds = True, 0
     while improved and rounds < max_rounds:
         improved, rounds = False, rounds + 1
-        best_cost = order_cost(ordered, decision, settings)
+        best_cost = cost_of(ordered)
         for i in range(len(ordered) - 1):
             for j in range(i + 1, len(ordered)):
                 trial = (
@@ -289,7 +438,7 @@ def improve_order(
                     + list(reversed(ordered[i : j + 1]))
                     + ordered[j + 1 :]
                 )
-                cost = order_cost(trial, decision, settings)
+                cost = cost_of(trial)
                 if cost < best_cost - 1e-9:
                     ordered, best_cost, improved = trial, cost, True
     return ordered
@@ -398,6 +547,7 @@ def declared_carrier_decision(
         return None
     breakdown = route.get("path_motion_breakdown") or {}
     bbox = route.get("bbox_xyxy") or route.get("path_bbox_xyxy") or [0, 0, 1, 1]
+    entry, exit_pose, pose_source = extract_route_terminals(route)
     return TargetDecision(
         region_index=int(route.get("region_index", -1)),
         target_area_px=target_area,
@@ -415,6 +565,64 @@ def declared_carrier_decision(
             0.5 * (float(bbox[1]) + float(bbox[3])),
         ),
         declared_only=True,
+        entry_pose=entry,
+        exit_pose=exit_pose,
+        pose_source=pose_source,
+    )
+
+
+def sequence_decisions(
+    decisions: Sequence[TargetDecision],
+    decision: DecisionSettings,
+    settings: ActionPointSettings,
+    *,
+    method: str,
+    policy_checkpoint=None,
+    policy_seed: int = 0,
+) -> Tuple[List[TargetDecision], str]:
+    """Run one sequencing method and say which one ran.
+
+    Three methods share one cost definition (``order_cost``): the deterministic
+    insertion + 2-opt baseline, the trained policy over single-visit nodes, and
+    the cluster-constrained policy in :mod:`PRISM.system.gtsp_decoder`. Sharing
+    the cost is what makes a comparison a comparison of *orderings* rather than
+    of cost models.
+    """
+
+    name = str(method)
+    if name in ("insertion_2opt", "greedy_2opt"):
+        return improve_order(decisions, decision, settings), "insertion_2opt"
+    if name == "policy":
+        if policy_checkpoint is None:
+            raise ValueError("sequencing method 'policy' needs a checkpoint")
+        return (
+            order_with_policy(
+                decisions,
+                decision,
+                policy_checkpoint,
+                settings,
+                seed=policy_seed,
+            ),
+            "learned_policy",
+        )
+    if name == "gtsp_policy":
+        from .gtsp_decoder import order_targets_with_gtsp
+
+        if policy_checkpoint is None:
+            raise ValueError("sequencing method 'gtsp_policy' needs a checkpoint")
+        return (
+            order_targets_with_gtsp(
+                decisions,
+                decision,
+                checkpoint_path=policy_checkpoint,
+                settings=settings,
+                seed=policy_seed,
+            ),
+            "gtsp_learned_policy",
+        )
+    raise ValueError(
+        "sequencing method must be one of 'insertion_2opt', 'policy', "
+        f"'gtsp_policy', got {method!r}"
     )
 
 
@@ -426,13 +634,15 @@ def plan_joint(
     policy_checkpoint=None,
     policy_seed: int = 0,
     region_diagnostics: Optional[List[Dict[str, object]]] = None,
+    method: Optional[str] = None,
 ) -> Tuple[List[Dict[str, object]], List[TargetDecision]]:
     """Plan the whole basin: arbitrate, sequence, absorb, export in order.
 
-    ``policy_checkpoint`` selects the sequencing method: a path to a trained
-    ordering policy activates it, ``None`` keeps the deterministic
-    insertion + 2-opt baseline. The two share the same cost matrix, so the
-    comparison is a comparison of orderings, not of cost definitions.
+    ``method`` selects sequencing: ``insertion_2opt`` (deterministic baseline),
+    ``policy`` (trained ordering policy over single visits) or ``gtsp_policy``
+    (cluster-constrained policy over candidate-level clusters). ``None`` keeps
+    the historical switch -- a checkpoint means ``policy``, no checkpoint means
+    ``insertion_2opt`` -- so existing callers are unchanged.
 
     Returns routes in execution order plus the per-target decisions, so an
     evaluator or an audit can read exactly the objects the planner used.
@@ -443,6 +653,8 @@ def plan_joint(
         return [], []
     if decision is None:
         decision = resolve_decision_settings({}, settings)
+    if method is None:
+        method = "policy" if policy_checkpoint is not None else "insertion_2opt"
 
     routes = action_routes_for_mask(binary, settings)
     if not routes:
@@ -462,15 +674,7 @@ def plan_joint(
     if not decisions:
         return [], []
 
-    if policy_checkpoint is not None:
-        ordered = order_with_policy(
-            decisions, decision, policy_checkpoint, settings, seed=policy_seed
-        )
-        ordering_method = "learned_policy"
-    else:
-        ordered = improve_order(decisions, decision, settings)
-        ordering_method = "insertion_2opt"
-    chosen_by_region = {d.region_index: d.chosen for d in ordered}
+    chosen_by_region = {d.region_index: d.chosen for d in decisions}
 
     # Rebuilding the pool is only necessary when the decision disagrees with
     # the declared carrier. On real masks that is a small minority of targets,
@@ -495,10 +699,29 @@ def plan_joint(
         }
     else:
         rebuilt = {int(r.get("region_index", -1)): r for r in routes}
-        if region_diagnostics is not None:
-            # No rebuild happened, so the diagnostics must describe the routes
-            # that are actually returned.
-            region_diagnostics.extend(_diagnostic_records(ordered, routes))
+
+    # Sequencing prices motion, so it must see the geometry that will execute.
+    # Arbitration scored candidate rows; the route that carries the winning
+    # member is what runs, and its terminal poses and components are read here.
+    decisions = [
+        refresh_decision_geometry(item, rebuilt[item.region_index])
+        if rebuilt.get(item.region_index) is not None
+        else item
+        for item in decisions
+    ]
+
+    ordered, ordering_method = sequence_decisions(
+        decisions,
+        decision,
+        settings,
+        method=method,
+        policy_checkpoint=policy_checkpoint,
+        policy_seed=policy_seed,
+    )
+    if not needs_rebuild and region_diagnostics is not None:
+        # No rebuild happened, so the diagnostics must describe the routes
+        # that are actually returned.
+        region_diagnostics.extend(_diagnostic_records(ordered, routes))
 
     radius_px = float(settings.effective_coverage_diameter_px) / 2.0
     swept = np.zeros(binary.shape, dtype=bool)

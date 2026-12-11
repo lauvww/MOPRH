@@ -450,6 +450,26 @@ class OrderingPolicyConfig:
         )
 
 
+@dataclass(frozen=True)
+class _EncodedInstance:
+    """One encoded ordering instance, ready for stepwise decoding.
+
+    Shared by the plain tour decoder and by the cluster-constrained (GTSP)
+    decoder in :mod:`PRISM.system.gtsp_decoder`; both consume the same
+    embeddings, so the two decoders differ only in their masking rule.
+    """
+
+    row_emb: torch.Tensor
+    glimpse_key: torch.Tensor
+    glimpse_val: torch.Tensor
+    logit_key: torch.Tensor
+    cost_normed: torch.Tensor
+
+    @property
+    def nodes(self) -> int:
+        return int(self.row_emb.size(1))
+
+
 class OrderingPolicy(nn.Module):
     """Trained constructive policy for asymmetric ordering problems."""
 
@@ -506,10 +526,25 @@ class OrderingPolicy(nn.Module):
         self,
         cost_matrix: Sequence[Sequence[float]] | torch.Tensor,
         *,
+        coords: Sequence[Sequence[float]] | torch.Tensor,
         seed: int = 0,
         start: int = 0,
+        standardize_coords: bool = True,
     ) -> List[int]:
-        """Return a complete visit order over the nodes of ``cost_matrix``."""
+        """Return a complete visit order over the nodes of ``cost_matrix``.
+
+        ``coords`` are the nodes' real spatial coordinates (millimetres): the
+        encoder's heading-angle feature is computed from them, so the ordering
+        sees where the targets actually are and which way the robot must point
+        rather than a numbering artefact. They are required -- an abstract cost
+        matrix with no geometry cannot be decoded into a spatial order, and
+        fabricating coordinates (a circle layout) would silently reintroduce
+        a feature the geometry never had.
+
+        ``standardize_coords=False`` exists for one purpose only: the ablation
+        arm that reproduces the retired circle layout exactly. Normal operation
+        never needs it.
+        """
 
         distance = torch.as_tensor(cost_matrix, dtype=torch.float32)
         if distance.dim() != 2 or distance.size(0) != distance.size(1):
@@ -522,60 +557,132 @@ class OrderingPolicy(nn.Module):
         if not 0 <= int(start) < nodes:
             raise ValueError(f"start {start} is outside the {nodes} nodes")
 
+        generator = torch.Generator()
+        generator.manual_seed(int(seed))
+        encoded = self.encode(
+            distance,
+            coords,
+            generator=generator,
+            standardize_coords=standardize_coords,
+        )
+        return self._decode(encoded, nodes, start)
+
+    def encode(
+        self,
+        cost_matrix: torch.Tensor,
+        coords: Sequence[Sequence[float]] | torch.Tensor,
+        *,
+        generator: Optional[torch.Generator] = None,
+        standardize_coords: bool = True,
+    ) -> "_EncodedInstance":
+        """Encode one instance into node embeddings and decoder projections.
+
+        The encoder is shared by the plain tour decoder and the
+        cluster-constrained decoder: both see the same node set, the same
+        pairwise cost and the same real coordinates, so the two decoding
+        strategies differ only in their masking rule.
+
+        ``standardize_coords`` is on by default -- real coordinates arrive in
+        millimetres and the coordinate branch of the network was trained on
+        normalised inputs. The ablation arm that reproduces the retired
+        circle-layout input turns it off to feed raw unit-circle coordinates,
+        which is the only way that arm's numbers can be compared to the
+        historical ones.
+        """
+
+        distance = torch.as_tensor(cost_matrix, dtype=torch.float32)
+        if distance.dim() != 2 or distance.size(0) != distance.size(1):
+            raise ValueError("cost_matrix must be square")
+        locations = torch.as_tensor(coords, dtype=torch.float32)
+        if locations.dim() != 2 or locations.size(1) != 2:
+            raise ValueError("coords must be an (n, 2) array of positions")
+        if locations.size(0) != distance.size(0):
+            raise ValueError(
+                f"coords has {locations.size(0)} rows but the cost matrix has "
+                f"{distance.size(0)} nodes"
+            )
+        if generator is None:
+            generator = torch.Generator()
+            generator.manual_seed(0)
+
         batch = distance.unsqueeze(0)
         low = batch.amin(dim=(-2, -1), keepdim=True)
         high = batch.amax(dim=(-2, -1), keepdim=True)
         normed = (batch - low) / (high - low + 1e-6)
 
-        generator = torch.Generator()
-        generator.manual_seed(int(seed))
-        return self._decode(normed, nodes, generator, int(start))
+        if standardize_coords:
+            # A fixed transform, not a learned adaptation: no parameter is
+            # introduced and none is trained.
+            centre = locations.mean(dim=0, keepdim=True)
+            scale = locations.std(dim=0, unbiased=False).max().clamp_min(1e-6)
+            encoder_coords = ((locations - centre) / scale).unsqueeze(0)
+        else:
+            encoder_coords = locations.unsqueeze(0)
 
-    def _decode(
-        self,
-        distance: torch.Tensor,
-        nodes: int,
-        generator: torch.Generator,
-        start: int,
-    ) -> List[int]:
-        # Coordinates only drive the heading-angle feature. For an abstract cost
-        # matrix a circle layout is used: it is well-defined, deterministic, and
-        # independent of the node numbering's spatial meaning.
-        angles = torch.arange(nodes, dtype=torch.float32) * (
-            2 * math.pi / nodes
-        )
-        locs = torch.stack(
-            [torch.cos(angles), torch.sin(angles)], dim=-1
-        ).unsqueeze(0)
-
-        row_emb, col_emb = self.encoder(locs, distance, generator)
+        row_emb, col_emb = self.encoder(encoder_coords, normed, generator)
         glimpse_key, glimpse_val, logit_key = self.decoder.project_node_embeddings(
             col_emb
         ).chunk(3, dim=-1)
+        return _EncodedInstance(
+            row_emb=row_emb,
+            glimpse_key=glimpse_key,
+            glimpse_val=glimpse_val,
+            logit_key=logit_key,
+            cost_normed=normed,
+        )
 
+    def step_logits(
+        self,
+        encoded: "_EncodedInstance",
+        mask: torch.Tensor,
+        *,
+        first: int,
+        current: int,
+        step: int,
+    ) -> torch.Tensor:
+        """Raw decoder logits for one step, with ``mask`` applied.
+
+        ``mask`` is a boolean ``(batch, nodes)`` tensor where ``True`` means
+        "this node may be chosen now". It is the single place a decoding
+        strategy injects its constraints: the plain tour masks visited nodes,
+        the cluster-constrained decoder additionally masks the siblings of a
+        chosen candidate and infeasible transitions.
+        """
+
+        context = self.decoder.context_embedding(
+            encoded.row_emb,
+            torch.tensor([int(first)]),
+            torch.tensor([int(current)]),
+            int(step),
+        ).unsqueeze(1)
+        logits = self.decoder.pointer(
+            context,
+            encoded.glimpse_key,
+            encoded.glimpse_val,
+            encoded.logit_key,
+            mask,
+        )
+        bias = self.decoder.alpha * encoded.cost_normed[0, int(current)].unsqueeze(0)
+        logits = torch.log(torch.exp(logits - bias) + 1e-6)
+        if self.config.tanh_clipping > 0:
+            logits = torch.tanh(logits) * self.config.tanh_clipping
+        return logits.masked_fill(~mask, float("-inf"))
+
+    def _decode(
+        self, encoded: "_EncodedInstance", nodes: int, start: int
+    ) -> List[int]:
         # ``start`` is a genuine first node, not merely the attention context:
         # the tour is emitted as [start, ...] and the remaining steps choose
         # among the unvisited nodes.
-        current = start
+        current = int(start)
         visited = torch.zeros((1, nodes), dtype=torch.bool)
-        visited[0, start] = True
-        order: List[int] = [start]
+        visited[0, current] = True
+        order: List[int] = [current]
         for step in range(nodes - 1):
-            context = self.decoder.context_embedding(
-                row_emb,
-                torch.tensor([start]),
-                torch.tensor([current]),
-                step,
-            ).unsqueeze(1)
             mask = ~visited
-            logits = self.decoder.pointer(
-                context, glimpse_key, glimpse_val, logit_key, mask
+            logits = self.step_logits(
+                encoded, mask, first=start, current=current, step=step
             )
-            bias = self.decoder.alpha * distance[0, current].unsqueeze(0)
-            logits = torch.log(torch.exp(logits - bias) + 1e-6)
-            if self.config.tanh_clipping > 0:
-                logits = torch.tanh(logits) * self.config.tanh_clipping
-            logits = logits.masked_fill(~mask, float("-inf"))
             chosen = int(torch.argmax(logits, dim=-1).item())
             order.append(chosen)
             visited[0, chosen] = True
@@ -587,10 +694,17 @@ def solve_order(
     cost_matrix: Sequence[Sequence[float]],
     checkpoint_path: Path | str,
     *,
+    coords: Sequence[Sequence[float]],
     seed: int = 0,
 ) -> List[int]:
-    """Load the policy and return one visit order over ``cost_matrix``."""
+    """Load the policy and return one visit order over ``cost_matrix``.
+
+    ``coords`` are the nodes' real spatial positions in millimetres. They are
+    required: the retired circle layout is gone, and decoding a spatial order
+    without spatial input would mean inventing the very feature that was
+    removed.
+    """
 
     return OrderingPolicy.from_checkpoint(checkpoint_path).tour(
-        cost_matrix, seed=seed
+        cost_matrix, coords=coords, seed=seed
     )

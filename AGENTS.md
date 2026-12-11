@@ -95,14 +95,18 @@ primitives 被 candidates/planner 共用（export 不 import primitives，只读
 | `system/plan` | 整盆联合规划：裁决 → 排序 → 跨目标吸收 → 按序导出 |
 | `system/decision_settings` | 决策偏好配置（成本模式/容差/权重），与表示参数分开 |
 | `system/policy_weights` | 只读 checkpoint 张量；用受限 unpickler，不 import 训练仓 |
-| `system/ordering_policy` | 学习排序策略的纯 torch 重实现；权重是数据 |
+| `system/ordering_policy` | 学习排序策略的纯 torch 重实现；权重是数据。`tour()` 必须显式传真实坐标，不再生成圆周伪坐标 |
+| `system/ordering_input` | 路线真实端点位姿（entry/exit + 朝向）；D/T/Phi/DeltaHeading 四件套；开放/闭合路径定价。转移定价的唯一来源 |
+| `system/decision_problem` | 候选级 GTSP 实例：cluster 结构、padding + valid mask、JSON/NPZ 序列化、确定性评价 |
+| `system/gtsp_decoder` | cluster-constrained 解码；复用 `ordering_policy` 的 encoder + pointer，只换掩码，无新增参数 |
+| `system/ordering_ablation` / `ordering_corpus` | 排序输入三臂对比（共用尺子）与六图语料驱动 |
 | `system/evaluate` / `expand` / `actions` | 统一动作表示、展开与独立评价 |
 | `system/baselines/` | 外部基线适配（X1/X3/X4/I4） |
 
 ## 复现锚点
 
 - 表示层契约：`tests/fixtures/golden_00c1387/`（源自 Ground_SAM commit `00c1387`，12 张代表性 mask 的 instances 几何）。它固定的是**候选池 + 声明载体**，不是成本选出的赢家。任何表示层改动后 `tests/test_contract_golden.py` 必须 12/12 逐字段相等，除非是故意变更——那时显式重生成 fixture 并在 `INDEX.json` 的 `history` 记录差异。
-- 决策层锚点：`tests/test_archive_replay.py` 用真实决策层复现冻结的三张 mask 指标（覆盖率/动作点）。改动决策行为必须重锚并写明原因。
+- 决策层锚点：`tests/test_archive_replay.py` 用真实决策层复现冻结的三张 mask 指标（覆盖率/动作点）。改动决策行为必须重锚并写明原因。2026-12-09 的排序输入修正（真实端点位姿）已重锚一次：routes/dirt/covered 三字段不变，仅 `action_points` 随吸收结果变化。
 - 每个 run 的 `provenance.json` 记录 PRISM commit + 输入逐文件 sha256 + 产物 sha256 + settings 全量快照，实验可回溯不靠人记。
 
 ## 与 Ground_SAM 的接口
