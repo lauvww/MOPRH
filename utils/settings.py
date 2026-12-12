@@ -3,8 +3,7 @@
 Everything here describes the *representation*: the calibrated tool, the
 routing spacing, the processing scale, and which candidate families exist. It
 deliberately contains no cost model, no weights and no coverage tolerance --
-those express a decision preference and live in
-``PRISM.system.decision_settings``.
+those express a decision preference and live in ``cleaning.decision``.
 """
 
 from __future__ import annotations
@@ -21,9 +20,9 @@ ACTION_POINT_SOURCE = "mask_tool_coverage_routes"
 def config_get(config: Any, key: str, default: Any = None) -> Any:
     """Read dotted config keys from a nested dict.
 
-    PRISM only ever receives ``yaml.safe_load`` dicts, so this supports the
-    ConfigManager dotted-key contract for the dict case only: an exact key hit
-    first, then a dotted descent through nested dicts.
+    The kernel only ever receives ``yaml.safe_load`` dicts, so this supports
+    the dotted-key contract for the dict case only: an exact key hit first,
+    then a dotted descent through nested dicts.
     """
 
     if config is None:
@@ -215,44 +214,6 @@ def resolve_action_point_settings(config) -> ActionPointSettings:
     ).strip()
     if not hardware_profile:
         raise ValueError("action_points.hardware_profile must be explicitly configured")
-
-    retired_keys = (
-        "action_points.max_points",
-        "action_points.point_separation_fraction",
-        "action_points.coverage_spacing_px",
-        "action_points.min_internal_clearance_px",
-        "action_points.tool_effective_radius_mm",
-        "action_points.coverage_overlap_ratio",
-        "action_points.min_internal_clearance_ratio",
-        "action_points.region_merge_fraction",
-        "action_points.route_component_keep_ratio",
-        "action_points.route_max_components",
-        "action_points.route_point_count",
-        "action_points.route_min_component_pixels",
-        # Point count follows the calibrated hardware spacing only. A fixed cap
-        # silently dropped coverage on large dirt, and end trimming deleted
-        # genuine dirt at both route ends.
-        "action_points.route_max_points",
-        "action_points.route_keep_fraction",
-        # Moved to the decision layer (system/decision_settings.py). A config
-        # that still sets them would otherwise be accepted and silently
-        # ignored -- which is exactly the failure mode this list exists to
-        # prevent: a leftover "choose by cost" config would quietly become
-        # "use the declared carrier".
-        "action_points.candidate_cost_model",
-        "action_points.execution_sweep_speed_mm_s",
-        "action_points.execution_transfer_speed_mm_s",
-        "action_points.execution_turn_time_s",
-        "action_points.execution_contact_switch_time_s",
-        "action_points.candidate_cost_coverage_loss_weight",
-        "action_points.candidate_cost_path_length_weight",
-        "action_points.candidate_cost_action_complexity_weight",
-        "action_points.candidate_cost_overlap_penalty_weight",
-        "action_points.candidate_coverage_sacrifice_tolerance",
-    )
-    for key in retired_keys:
-        if config_get(config, key, None) is not None:
-            raise ValueError(f"retired action-point setting is not supported: {key}")
 
     def _required_int(key: str, *, minimum: int) -> int:
         value = config_get(config, key, None)

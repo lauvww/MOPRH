@@ -12,11 +12,9 @@ from __future__ import annotations
 
 from typing import Dict, List, Sequence, Tuple
 
-BRANCH_SWEEP = "branch_sweep"
 AREA_SWEEP = "area_sweep"
 CONTOUR_FOLLOW = "contour_follow"
 
-SKELETON_TRAVERSAL = "skeleton_traversal"
 LAWNMOWER = "lawnmower"
 SPIRAL = "spiral"
 CONTOUR_FOLLOWING = "contour_following"

@@ -1,0 +1,8 @@
+# Trajectory export settings. Export is read-only assembly: no cost, no
+# selection, no ordering policy lives here.
+extends: base.yaml
+
+trajectory:
+  schema_version: cleaning-trajectory/1.0
+  include_action_sequences: true
+  include_initial_leg: true

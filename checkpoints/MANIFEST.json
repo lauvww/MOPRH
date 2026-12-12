@@ -12,6 +12,6 @@
     "heads": 8,
     "sample_size": 25
   },
-  "consumed_as": "weights only; no training-repo code is imported (see system/policy_weights.py)",
+  "consumed_as": "weights only; no training-repo code is imported (verified by cleaning/decision/models/rrnco/checkpoint_loader.py)",
   "source": "retired training project's released checkpoint; source tree deleted 2026-12-09, weights retained"
 }

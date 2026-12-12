@@ -19,35 +19,6 @@ import numpy as np
 from .settings import ActionPointSettings
 
 
-def dropped_subthreshold_components(
-    region_mask: np.ndarray,
-    settings: ActionPointSettings,
-) -> List[int]:
-    """Areas of mask components below the actionable threshold.
-
-    The planner never turns these into targets -- at the tool scale they
-    cannot carry an independent action -- but the plan's acceptance
-    threshold must sit above the largest such residual in every scenario
-    (``T_e > F_max``), so their sizes are recorded instead of silently
-    discarded. The threshold is the same ``route_min_component_pixels``
-    the target builder uses, so there is one definition of "too small to
-    act on".
-    """
-
-    binary = np.asarray(region_mask, dtype=np.uint8)
-    if not binary.any():
-        return []
-    label_count, _, stats, _ = cv2.connectedComponentsWithStats(
-        binary, connectivity=8
-    )
-    minimum_area = int(settings.route_min_component_pixels)
-    return [
-        int(stats[label, cv2.CC_STAT_AREA])
-        for label in range(1, label_count)
-        if int(stats[label, cv2.CC_STAT_AREA]) < minimum_area
-    ]
-
-
 def _route_source_components(
     region_mask: np.ndarray,
     settings: ActionPointSettings,
@@ -180,29 +151,6 @@ def _route_source_components(
             int(target["group_bbox_xyxy"][0]),
         ),
     )
-
-
-def _actionable_residual(
-    residual_mask: np.ndarray,
-    *,
-    minimum_area: int,
-) -> np.ndarray:
-    """Keep residual components that independently remain actionable."""
-
-    residual = np.asarray(residual_mask, dtype=bool)
-    if not residual.any():
-        return residual
-    component_count, component_labels, stats, _ = cv2.connectedComponentsWithStats(
-        residual.astype(np.uint8), connectivity=8
-    )
-    # A per-component boolean lookup keeps this one pass over the label image.
-    # Comparing each label separately re-scanned the whole mask per component,
-    # which dominated runtime on heavily fragmented masks.
-    keep_label = (
-        np.asarray(stats[:, cv2.CC_STAT_AREA], dtype=np.int64) >= int(minimum_area)
-    )
-    keep_label[0] = False
-    return keep_label[component_labels]
 
 
 def _skeleton_longest_paths(

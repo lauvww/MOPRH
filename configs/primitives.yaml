@@ -1,0 +1,3 @@
+# Candidate families and trajectory consolidation (which geometry exists).
+# Inherits every value from base.yaml; this file is the domain entry point.
+extends: base.yaml

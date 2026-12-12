@@ -11,7 +11,7 @@ geometry.
 from __future__ import annotations
 
 import math
-from typing import List, Sequence, Tuple
+from typing import Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -193,12 +193,3 @@ def polyline_mask(shape: Tuple[int, int], points: Sequence[Sequence[int]]) -> np
     else:
         cv2.polylines(raster, [pixels], False, 1, 1, cv2.LINE_8)
     return raster.astype(bool)
-
-
-def mask_to_bbox_xyxy(mask: np.ndarray) -> List[int]:
-    """Compute a tight [x1, y1, x2, y2] bbox from a binary mask."""
-
-    ys, xs = np.where(np.asarray(mask) > 0)
-    if len(xs) == 0 or len(ys) == 0:
-        return [0, 0, 0, 0]
-    return [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]

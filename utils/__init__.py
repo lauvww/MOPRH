@@ -1,15 +1,14 @@
-"""PRISM planning utilities.
+"""Frozen geometry kernel: settings -> workspace -> skeleton -> candidates ->
+consolidation -> planner.
 
-Self-contained extraction of the cleaning-trajectory candidate builder. The
-public entry point is :func:`PRISM.utils.export._mask_geometry`; supporting
-modules follow the single-direction dependency chain
-``settings -> workspace -> skeleton -> candidates/consolidation -> planner ->
-export`` with ``primitives`` shared and ``contracts`` used only by the export
-layer.
+The public entry point is :func:`utils.planner.candidate_pools_for_mask`.
+Supporting modules follow the dependency chain
+``settings -> workspace -> skeleton -> candidates/consolidation -> planner``
+with ``primitives`` shared by the candidate families.
 
-Scope boundary: PRISM builds the representation -- actionable targets and,
-per target, a candidate pool with one declared carrier route. It does not
-score, rank or select candidates, and it does not model execution cost or
-coverage acceptance. Those are the decision layer's job, in a separate
-repository, reached through the exported route/candidate dicts.
+Scope boundary: this kernel produces candidate *geometry* -- actionable
+targets and, per target, the pool of candidate trajectories with their
+coverage masks and motion decompositions. It never scores, ranks, selects or
+orders candidates, and it contains no execution cost model. Those belong to
+``cleaning.decision``.
 """

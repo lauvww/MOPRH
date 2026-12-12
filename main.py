@@ -1,77 +1,143 @@
-"""PRISM single entry point.
+"""Cleaning pipeline CLI: represent a mask, then plan over its task set.
 
-Two modes, one runner:
+    python main.py represent --input mask.png --output task_set.json
+    python main.py plan      --input task_set.json --output route.json
 
-    python main.py run --exp E01
-    python main.py compare E00 E01
-
-`run` plans every mask in the experiment's dataset with the resolved settings
-and writes exactly four artifacts under results/<exp>/runs/<run_id>/. It only
-records numbers; it never emits a go/no-go or pass/fail verdict. `compare`
-reads finished runs and prints a point-estimate difference table.
-
-The program never imports Ground_SAM. It depends only on numpy / opencv /
-scipy / scikit-image / PyYAML.
+``represent`` runs only the representation layer; ``plan`` runs only the
+decision and trajectory layers and never regenerates plans or units. The
+geometry archive is derived as the same-stem ``.npz`` next to the JSON.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
-_REPO_PARENT = str(Path(__file__).resolve().parent.parent)
-if _REPO_PARENT not in sys.path:
-    sys.path.insert(0, _REPO_PARENT)
+import numpy as np
+from PIL import Image
 
-from PRISM.runtime.compare import compare_experiments  # noqa: E402
-from PRISM.runtime.runner import run_experiment  # noqa: E402
+_REPO_ROOT = Path(__file__).resolve().parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from cleaning.configuration import load_representation_settings  # noqa: E402
+from cleaning.contracts.pose import Pose  # noqa: E402
+from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline  # noqa: E402
+from cleaning.decision.cost_model import load_execution_cost_model  # noqa: E402
+from cleaning.decision.evaluator import evaluate_decision  # noqa: E402
+from cleaning.decision.problem_builder import build_decision_problem  # noqa: E402
+from cleaning.decision.validator import validate_decision  # noqa: E402
+from cleaning.interfaces.candidate_task_set_io import (  # noqa: E402
+    load_candidate_task_set,
+    save_candidate_task_set,
+)
+from cleaning.representation.pipeline import build_candidate_task_set  # noqa: E402
+from cleaning.trajectory.route_exporter import export_trajectory  # noqa: E402
+
+_MODELS = {"declared_geometry": DeclaredGeometryBaseline}
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="prism", description=__doc__)
-    sub = parser.add_subparsers(dest="mode", required=True)
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="prism",
+        description="Represent a final cleaning mask, then jointly plan its route.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
 
-    run = sub.add_parser("run", help="Plan one experiment and record its metrics.")
-    run.add_argument("--exp", required=True, help="Experiment id, e.g. E01")
-    run.add_argument("--config-dir", default=None, help="Override config directory")
-    run.add_argument("--run-id", default="", help="Optional run id override")
-    run.add_argument("--limit", type=int, default=-1, help="Max images (debug)")
-    run.add_argument("--log-level", default="INFO")
+    represent = sub.add_parser(
+        "represent", help="Build a CandidateTaskSet (targets, plans, units) from a final mask."
+    )
+    represent.add_argument("--input", required=True, type=Path, help="final binary mask image")
+    represent.add_argument("--output", required=True, type=Path, help="output .json; .npz is derived")
+    represent.add_argument("--task-id", default=None)
+    represent.add_argument("--config-dir", type=Path, default=None)
 
-    compare = sub.add_parser("compare", help="Print a difference table across runs.")
-    compare.add_argument("exp_ids", nargs="+", help="Experiment ids to compare")
-    compare.add_argument("--config-dir", default=None)
-    compare.add_argument("--run-id", default="", help="Pin a specific run per exp")
-
+    plan = sub.add_parser(
+        "plan", help="Select plans/variants, order the route and export the trajectory."
+    )
+    plan.add_argument("--input", required=True, type=Path, help="CandidateTaskSet .json")
+    plan.add_argument("--output", required=True, type=Path, help="output route .json")
+    plan.add_argument("--model", choices=sorted(_MODELS), default="declared_geometry")
+    plan.add_argument(
+        "--initial-pose",
+        nargs=3,
+        type=float,
+        metavar=("X", "Y", "HEADING_RAD"),
+        default=None,
+        help="optional open-route start pose",
+    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
-    repo_root = Path(__file__).resolve().parent
-    config_dir = Path(args.config_dir) if args.config_dir else repo_root / "config"
+def _derived_npz(json_path: Path) -> Path:
+    return json_path.with_suffix(".npz")
 
-    if args.mode == "run":
-        run_experiment(
-            exp_id=args.exp,
-            config_dir=config_dir,
-            repo_root=repo_root,
-            run_id=args.run_id or None,
-            limit=args.limit,
-            log_level=args.log_level,
+
+def _represent(args) -> int:
+    if not args.input.is_file():
+        raise FileNotFoundError(f"mask not found: {args.input}")
+    mask = np.asarray(Image.open(args.input)) > 0
+    settings = load_representation_settings(args.config_dir)
+    task_set = build_candidate_task_set(mask, settings, task_id=args.task_id or args.input.stem)
+    save_candidate_task_set(task_set, args.output, _derived_npz(args.output))
+    print(
+        json.dumps(
+            {
+                "task_id": task_set.task_id,
+                "targets": len(task_set.targets),
+                "plans": sum(len(target.motion_plans) for target in task_set.targets),
+                "motion_units": len(task_set.units()),
+                "json": str(args.output),
+                "npz": str(_derived_npz(args.output)),
+            },
+            ensure_ascii=False,
         )
-        return 0
+    )
+    return 0
 
-    if args.mode == "compare":
-        compare_experiments(
-            exp_ids=args.exp_ids,
-            repo_root=repo_root,
-            run_id=args.run_id or None,
+
+def _plan(args) -> int:
+    if not args.input.is_file():
+        raise FileNotFoundError(f"task set not found: {args.input}")
+    task_set = load_candidate_task_set(args.input, _derived_npz(args.input))
+    cost_model = load_execution_cost_model(float(task_set.tool_profile["deployment_mm_per_px"]))
+    initial_pose = Pose(*args.initial_pose) if args.initial_pose is not None else None
+    problem = build_decision_problem(task_set, cost_model, initial_pose=initial_pose)
+    decision = _MODELS[args.model]().solve(problem)
+    validate_decision(problem, decision)
+    decision.cost_breakdown = evaluate_decision(problem, decision)
+    payload = export_trajectory(
+        task_set, decision, initial_pose=initial_pose, cost_model=cost_model
+    )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8"
+    )
+    print(
+        json.dumps(
+            {
+                "task_id": task_set.task_id,
+                "selected_plans": len(decision.selected_plan_ids),
+                "selected_units": len(decision.selected_unit_ids),
+                "legal": decision.legal,
+                "total_s": decision.cost_breakdown.get("total_s"),
+                "output": str(args.output),
+            },
+            ensure_ascii=False,
         )
-        return 0
+    )
+    return 0
 
-    raise ValueError(f"unknown mode: {args.mode}")
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
+    if args.command == "represent":
+        return _represent(args)
+    if args.command == "plan":
+        return _plan(args)
+    raise ValueError(f"unsupported command {args.command!r}")
 
 
 if __name__ == "__main__":

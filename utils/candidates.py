@@ -1,12 +1,11 @@
-"""Task-aware multi-candidate cleaning trajectory generation.
+"""Geometry-only multi-candidate cleaning trajectory generation.
 
 A stain mask gives the goal (which pixels are dirty) and the skeleton gives one
 useful traversal, but a smooth compact target has a single-node skeleton and
-therefore a single waypoint no matter how large it is. This module turns the
-trajectory stage into a multi-representation search: every actionable target
-generates several candidate trajectories (the existing skeleton traversal plus
-tool-footprint area sweeps plus contour following), each candidate is scored by
-one shared cost function, and the lowest-cost candidate is exported.
+therefore a single waypoint no matter how large it is. This module generates a
+pool of candidate trajectories (skeleton traversal, tool-footprint area sweeps,
+and contour following). It records geometry only; selection belongs to the
+separate ``cleaning.decision`` package.
 
 Candidates are task representations, not point clouds:
 
@@ -17,9 +16,8 @@ Candidates are task representations, not point clouds:
   approximated boundary polygon;
 * the ``branch_sweep`` candidate is the existing skeleton route, unchanged.
 
-Selection is by cost only. No rule routes stains by area or shape: a compact
-target picks the sweep because the sweep wins on coverage loss, and a thin band
-picks the skeleton because the band has no eroded center workspace at all.
+No selection or stain-type routing is performed here. Geometric feasibility
+determines which candidates can be constructed.
 """
 
 from __future__ import annotations
@@ -70,15 +68,12 @@ class TrajectoryCandidate:
     transfer_length_px: float = 0.0
     turn_count: int = 0
     contact_switch_count: int = 0
-    selected: bool = False
 
     def candidate_row(self) -> Dict[str, object]:
         """Compact record of one candidate in the exported pool.
 
-        The record carries only what a consumer needs to score the candidate
-        itself -- geometry-derived area, length and control counts. Ranking
-        fields (cost terms, feasibility, winner) belong to the decision layer
-        and are deliberately absent here.
+        The record carries geometry-derived area, length and control counts.
+        Ranking fields and winner status are deliberately absent.
         """
 
         return {
@@ -96,7 +91,6 @@ class TrajectoryCandidate:
             "contact_switch_count": int(self.contact_switch_count),
             "action_count": int(self.action_count),
             "reposition_count": int(self.reposition_count),
-            "carried": False,
         }
 
 
@@ -462,9 +456,7 @@ def spiral_candidate(
     and sets the extent (its farthest pixel from the centroid). The sweep
     itself is NOT clipped to the workspace: the accounting polyline is the
     spiral, so what is costed, what is exported and what an executor
-    rebuilds from the primitive are the same motion. See
-    ``docs/spiral_accounting_fix_20261017.md`` for the bug the clipping
-    caused.
+    rebuilds from the primitive are the same motion.
     """
 
     if not np.asarray(workspace, dtype=bool).any():

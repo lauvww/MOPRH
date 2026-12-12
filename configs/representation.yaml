@@ -1,0 +1,3 @@
+# Representation entry point: mask -> targets -> plans -> units.
+# All physical calibration is inherited from base.yaml; nothing is copied here.
+extends: base.yaml

@@ -1,25 +1,24 @@
-"""Per-target route planning: mask → candidate pool → one carried route.
+"""Per-target candidate pool: mask -> targets -> candidate geometry.
 
-``_tool_coverage_route_for_region`` plans one hardware-spaced centerline route
-for a single actionable target: extract skeleton candidates, greedily select
-coverage-earning paths, walk them as one route, project to real mask pixels,
-consolidate, and build the target's candidate pool plus the declared carrier.
-``action_routes_for_mask`` orchestrates this across every independent target.
+``candidate_pools_for_mask`` is the only public entry point. It splits the
+mask into actionable targets and returns, per target, the full candidate pool
+(skeleton traversal, contour follow, area sweeps) with its coverage mask and
+motion decomposition. Nothing is ranked, costed, selected or ordered here:
+that is the decision layer's work, and it consumes these objects.
 
-Every target is planned on its own geometry. Cross-target swept credit and
-candidate ranking are decisions about execution order and cost; they live in
-the decision layer, not here (see AGENTS.md). Coordinates are image pixels.
+Every target is planned on its own geometry. Cross-target swept credit would
+be a sequencing decision, so it deliberately does not exist here. Coordinates
+are image pixels.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Dict, List, Mapping, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
-from .candidates import path_motion_breakdown
 from .consolidation import (
     _consolidate_trajectory_segments,
     _segment_exits_mask,
@@ -29,7 +28,6 @@ from .consolidation import (
 )
 from .settings import ActionPointSettings
 from .skeleton import (
-    _actionable_residual,
     _project_processing_points,
     _project_processing_walk,
     _route_source_components,
@@ -51,7 +49,6 @@ def _tool_coverage_route_for_region(
     settings: ActionPointSettings,
     *,
     region_index: Optional[int] = None,
-    carrier_selector: Optional[Callable[[Sequence[object], int], int]] = None,
 ) -> Dict[str, object]:
     """Plan one hardware-spaced centerline route for one action target.
 
@@ -62,14 +59,8 @@ def _tool_coverage_route_for_region(
     decision layer, not to representation. Each target therefore yields its
     full candidate pool, unconditionally.
 
-    ``carrier_selector`` is the extension seam for the decision layer: it
-    receives the completed candidate pool and this target's ``region_index``,
-    and returns the index of the candidate whose geometry should be exported
-    for the target. PRISM itself
-    has no opinion -- with no selector (the default) the first candidate in
-    the fixed declared order is carried, which keeps the production export
-    working without any decision code in this repository. The hook carries no
-    cost, gate or ranking logic of its own.
+    The returned route stops at the true representation boundary: candidate
+    geometry only, with no carrier chosen and no final route assembled.
     """
 
     x1, y1, _, _ = [int(value) for value in bbox]
@@ -446,39 +437,18 @@ def _tool_coverage_route_for_region(
             )
 
     # ------------------------------------------------------------------
-    # Candidate pool construction.
-    #
-    # PRISM's product is the candidate set, not a winner: every actionable
-    # target is offered the same pool (skeleton traversal + contour follow +
-    # area sweeps), and the pool leaves this module intact for a downstream
-    # decision layer to score. Coverage accounting and the action-point set
-    # follow whichever candidate is carried, because the production export
-    # needs one executable geometry.
-    #
-    # The carrier is a DECLARATION, not a decision: it is the first candidate
-    # in the fixed declared order. There is no cost function, no coverage
-    # gate and no tie-break here -- those belong to the decision layer, and
-    # keeping a "cheap default" in PRISM would smuggle the decision back in.
+    # Candidate pool construction. The candidate set is the deliverable: every
+    # actionable target gets the same pool and nothing is ranked here. No cost
+    # function, coverage gate or tie-break lives in this module; those are the
+    # decision layer's vocabulary.
     # ------------------------------------------------------------------
     trajectory_candidate_rows: List[Dict[str, object]] = []
-    candidate_pool: List[object] = []
-    trajectory_primitive_type = "branch_sweep"
-    cleaning_primitive: Dict[str, object] = {}
-    planned_path_length_px = 0.0
-    # True when candidate generation was on but produced no candidate for
-    # this target (every family switched off or geometrically infeasible),
-    # so the route is the skeleton traversal by fallback rather than by
-    # selection. Recorded per route so single-primitive arms (I0) can tell
-    # a chosen skeleton apart from a forced one.
-    empty_pool_fallback = False
     if bool(settings.candidates_enabled):
         from .candidates import (
             TrajectoryCandidate,
             generate_alternative_trajectory_candidates,
             path_motion_breakdown,
         )
-        from .primitives import globalize_primitive_geometry
-
         skeleton_local_points = [
             [
                 [int(p[0]) - x1 - source_x1, int(p[1]) - y1 - source_y1]
@@ -600,453 +570,63 @@ def _tool_coverage_route_for_region(
             )
             row["new_coverage_pixels"] = int(new_coverage)
             # Cost terms are NOT computed here: they are the decision layer's
-            # vocabulary, and a default cost kept in PRISM would make the
-            # declaration look like a decision.
-            row["carried"] = False
+            # vocabulary, and a default cost kept in this kernel would make
+            # the declaration look like a decision.
             trajectory_candidate_rows.append(row)
-        # Declared carrier: the first candidate in the fixed declared order
-        # (skeleton first when enabled). This is a representation choice, not
-        # a ranked winner; a downstream decision layer may override it through
-        # ``carrier_selector``.
-        carried_index = 0
-        if carrier_selector is not None and candidates:
-            selector_region = -1 if region_index is None else int(region_index)
-            carried_index = int(
-                carrier_selector(list(candidates), selector_region)
-            )
-            if not 0 <= carried_index < len(candidates):
-                raise ValueError(
-                    "carrier_selector returned an out-of-range index: "
-                    f"{carried_index} for a pool of {len(candidates)}"
-                )
-        carried_candidate = candidates[carried_index] if candidates else None
-        # The full candidate objects travel with the route as well, so an
-        # in-process decision layer can score the real geometry (footprints,
-        # motion decomposition) instead of reconstructing it from audit rows.
-        candidate_pool.extend(candidates)
-        if carried_candidate is not None:
-            for index, row in enumerate(trajectory_candidate_rows):
-                row["carried"] = bool(index == carried_index)
-            carried_new_coverage = int(
-                np.logical_and(
-                    carried_candidate.coverage_mask,
-                    np.logical_not(initial_covered),
-                ).sum()
-            )
-            planned_path_length_px = float(carried_candidate.path_length_px)
-            if carried_candidate.candidate_type != "branch_sweep":
-                if carried_new_coverage <= 0:
-                    # A sweep that would add no new cleaning is the same
-                    # absorbed target the skeleton rule already handles: no
-                    # export, no redundant point.
-                    selected_segments = []
-                else:
-                    trajectory_primitive_type = str(
-                        carried_candidate.candidate_type
-                    )
-                    # Coverage accounting follows the carried trajectory: the
-                    # sweep really cleans its whole footprint inside the target.
-                    covered = np.logical_or(
-                        initial_covered, carried_candidate.coverage_mask
-                    )
-                    covered_after = int(covered.sum())
-                    covered_before_count = int(
-                        np.logical_and(source_crop, initial_covered).sum()
-                    )
-                    # The exported VLA data has one coordinate frame (image
-                    # pixels); the primitive geometry must join the anchor and
-                    # the bbox in that frame.
-                    primitive_origin = (x1 + source_x1, y1 + source_y1)
-                    cleaning_primitive = globalize_primitive_geometry(
-                        carried_candidate.primitive, primitive_origin
-                    )
-                    global_anchor_points = [
-                        [
-                            int(p[0]) + x1 + source_x1,
-                            int(p[1]) + y1 + source_y1,
-                        ]
-                        for p in carried_candidate.anchor_points
-                    ]
-                    selected_segments = [
-                        {
-                            **dict(carried_candidate.segments[0]),
-                            "action_points_xy": global_anchor_points,
-                            "point_count": len(global_anchor_points),
-                            "cleaning_primitive": dict(cleaning_primitive),
-                            "new_covered_target_area_pixels": int(
-                                max(0, covered_after - covered_before_count)
-                            ),
-                            "cumulative_covered_target_area_pixels": int(
-                                covered_after
-                            ),
-                            "cumulative_target_coverage_ratio": float(
-                                covered_after / max(1, int(source_crop.sum()))
-                            ),
-                        }
-                    ]
-                    accounting_segments = [
-                        {"action_points_xy": [list(p) for p in polyline]}
-                        for polyline in carried_candidate.path_polylines
-                        if polyline
-                    ]
-                    motion_primitives = []
-        else:
-            # No candidate was generated at all: the skeleton traversal is
-            # exported by fallback, not chosen. The flag keeps the audit
-            # honest about which single-primitive arms actually had a pool.
-            empty_pool_fallback = True
-            planned_path_length_px = float(skeleton_execution_length)
-
-    points = [
-        point
-        for segment in selected_segments
-        for point in segment["action_points_xy"]
-    ]
-    # Waypoint-polyline length, while the motion primitives carry the real
-    # traversal including return legs that must not be duplicated as points.
-    route_waypoint_polyline_length_px = float(_polyline_length(points))
-    transition_length_px = 0.0
-    for first, second in zip(selected_segments, selected_segments[1:]):
-        first_points = list(first["action_points_xy"])
-        second_points = list(second["action_points_xy"])
-        if not first_points or not second_points:
-            continue
-        transition_length_px += math.hypot(
-            float(second_points[0][0]) - float(first_points[-1][0]),
-            float(second_points[0][1]) - float(first_points[-1][1]),
-        )
-    route_execution_length_px = float(
-        sum(
-            float(primitive.get("length_px", 0.0)) for primitive in motion_primitives
-        )
-        + transition_length_px
-    )
-    if trajectory_primitive_type != "branch_sweep" and points:
-        # A primitive-governed trajectory is executed as one continuous sweep
-        # generated from the primitive, so its execution length is the planned
-        # sweep path length, not the anchor polyline.
-        route_execution_length_px = float(planned_path_length_px)
-    route_return_traversal_count = int(
-        sum(
-            1
-            for primitive in motion_primitives
-            if str(primitive.get("primitive", "")) == "return_traverse"
-        )
-    )
-    path_mask = np.zeros_like(point_source, dtype=np.uint8)
-    for segment in selected_segments:
-        local_points = [
-            [
-                int(point[0]) - x1 - source_x1,
-                int(point[1]) - y1 - source_y1,
-            ]
-            for point in segment["action_points_xy"]
-        ]
-        if len(local_points) == 1:
-            path_mask[local_points[0][1], local_points[0][0]] = 255
-        elif local_points:
-            cv2.polylines(
-                path_mask,
-                [np.asarray(local_points, dtype=np.int32)],
-                False,
-                255,
-                1,
-                cv2.LINE_8,
-            )
-    route_support = path_mask > 0
-    covered_full = np.zeros_like(point_source, dtype=bool)
-    covered_full[source_y1 : source_y2 + 1, source_x1 : source_x2 + 1] = covered
-    residual = np.logical_and(source_crop, np.logical_not(covered))
-    residual_actionable = _actionable_residual(
-        residual,
-        minimum_area=minimum_gain,
-    )
-    target_area = int(source_crop.sum())
-    covered_target_area = int(np.logical_and(source_crop, covered).sum())
-    uncovered_target_area = int(target_area - covered_target_area)
-    planned_sweep_segments = _global_accounting_segments(
-        accounting_segments,
-        selected_segments,
-        (x1 + source_x1, y1 + source_y1),
-    )
-    # The length this route exports: the planned sweep path for a
-    # primitive-governed trajectory (executed as one continuous sweep
-    # generated from the primitive), the waypoint program plus returns and
-    # transitions for a skeleton route. One expression, used by both the
-    # cost decomposition and the exported field, so the two can never
-    # disagree -- including on the candidates-disabled path, where
-    # ``planned_path_length_px`` is never assigned inside the candidate
-    # block.
-    exported_planned_length_px = float(
-        planned_path_length_px
-        if trajectory_primitive_type != "branch_sweep"
-        else route_execution_length_px
-    )
-    # Execution-cost decomposition of the exported route, recorded once so
-    # the runner, the system-layer evaluator and the candidate audit all
-    # read the same four components. Lengths follow the executed program:
-    # sweep + transfer reproduces the exported execution length exactly.
-    # Turn and contact counts follow the exported sweep pass geometry.
-    route_motion_breakdown = _route_motion_breakdown(
-        exported_planned_length_px,
-        motion_primitives,
-        transition_length_px,
-        planned_sweep_segments,
-        min_run_px=radius_px,
-    )
+        candidate_objects = list(candidates)
+    else:
+        candidate_objects = []
+    # The candidate pool is the only product. ``fallback_path_polylines``
+    # carries the skeleton walk for the degenerate case where no candidate
+    # object could be built, so a caller never has to special-case an empty
+    # pool by regenerating geometry itself.
     return {
-        "points": points,
-        "segments": selected_segments,
         "route_mask": point_source,
-        "route_support_mask": route_support,
-        "path_mask": path_mask,
-        "status": "tool_coverage_routes" if points else "no_route_points",
-        "coverage_status": (
-            "target_covered_to_actionable_residual_limit"
-            if points and not residual_actionable.any()
-            else "actionable_target_residual_remains"
-            if points
-            else "unavailable"
-        ),
-        "route_component_count": int(
-            cv2.connectedComponents(point_source.astype(np.uint8), connectivity=8)[0] - 1
-        ),
-        "route_source_area_pixels": int(point_source.sum()),
-        "route_support_area_pixels": int(route_support.sum()),
-        "route_support_component_count": int(
-            cv2.connectedComponents(route_support.astype(np.uint8), connectivity=8)[0]
-            - 1
-        ),
-        "route_virtual_bridge_pixels": int(
-            np.logical_and(route_support, np.logical_not(point_source)).sum()
-        ),
-        "route_segment_count": int(len(selected_segments)),
-        "route_target_area_pixels": target_area,
-        "route_uncovered_target_area_pixels": uncovered_target_area,
-        "route_uncovered_actionable_area_pixels": int(residual_actionable.sum()),
-        "route_covered_target_area_pixels": covered_target_area,
-        "route_target_coverage_ratio": float(
-            covered_target_area / max(1, target_area)
-        ),
-        "route_length_px": route_waypoint_polyline_length_px,
-        "route_waypoint_polyline_length_px": route_waypoint_polyline_length_px,
-        "route_execution_length_px": route_execution_length_px,
-        "route_return_traversal_count": route_return_traversal_count,
-        "motion_primitives": [dict(primitive) for primitive in motion_primitives],
-        "trajectory_primitive_type": str(trajectory_primitive_type),
-        # Report the pattern of the row actually carried. Falling back to the
-        # candidate_type produced "area_sweep" where the pool row says
-        # "lawnmower"/"spiral", which made the export contradict its own audit.
-        "trajectory_pattern": str(
-            (trajectory_candidate_rows[carried_index].get("pattern")
-             if trajectory_candidate_rows
-             else "skeleton_traversal")
-            or "skeleton_traversal"
-        ),
-        "empty_pool_fallback": bool(empty_pool_fallback),
-        "path_motion_breakdown": dict(route_motion_breakdown),
-        "cleaning_primitive": dict(cleaning_primitive),
-        # Full physical traversal of the executed trajectory: the sweep path
-        # for a primitive-governed route, the waypoint program plus returns
-        # and transitions for a skeleton route. Deliberately the same field on
-        # both paths so ablations compare like with like.
-        "planned_path_length_px": float(exported_planned_length_px),
-        "trajectory_candidates": [
-            dict(row) for row in trajectory_candidate_rows
-        ],
-        # Full candidate geometry (private; not JSON-serialisable). The
-        # decision layer reads this in-process; the audit rows above are the
-        # serialisable record of the same pool.
-        "trajectory_candidate_objects": list(candidate_pool),
+        "bbox_xyxy": [x1, y1, x1 + point_source.shape[1] - 1,
+                      y1 + point_source.shape[0] - 1],
+        "coverage_origin_xy": [x1 + source_x1, y1 + source_y1],
         "region_index": int(region_index) if region_index is not None else -1,
-        "route_spacing_px": float(settings.route_spacing_px),
-        "covered_mask": covered_full,
-        # Planned sweep in image coordinates. Consumers (and offline
-        # ablation) read this list, so every consumer sees the same correctly
-        # positioned sweep. The intra-region accounting segments stay
-        # region-local inside the planner.
-        "planned_sweep_segments": planned_sweep_segments,
+        "trajectory_candidates": [dict(row) for row in trajectory_candidate_rows],
+        "trajectory_candidate_objects": candidate_objects,
+        "fallback_path_polylines": [
+            [list(point) for point in segment.get("action_points_xy", [])]
+            for segment in selected_segments if segment.get("action_points_xy")
+        ],
     }
 
 
-def _route_motion_breakdown(
-    planned_path_length_px: float,
-    motion_primitives: List[Dict[str, object]],
-    transition_length_px: float,
-    planned_sweep_segments: List[Dict[str, object]],
-    *,
-    min_run_px: float,
-) -> Dict[str, float]:
-    """Decompose one exported route into execution-cost components.
-
-    Returns the four components the unified execution cost model prices:
-    sweep length, transfer length, turn count and contact-switch count.
-
-    Lengths follow the executed program -- the motion primitives plus the
-    inter-segment transitions -- so ``sweep + transfer`` reproduces the
-    route's planned execution length exactly and the evaluator prices the
-    travel the route exports. Only ``return_traverse`` primitives are
-    transfers; the ``sweep`` primitives restate the passes as waypoint
-    programs and must not be billed a second time. Turn and contact counts
-    follow the exported sweep pass geometry, measured between runs of at
-    least ``min_run_px`` (the tool radius) so rasterization jitter inside
-    a pass is not billed as controller turns.
-    """
-
-    return_legs = float(
-        sum(
-            float(primitive.get("length_px", 0.0) or 0.0)
-            for primitive in motion_primitives
-            if str(primitive.get("primitive", "")) == "return_traverse"
-        )
-    )
-    transfer_length = float(return_legs + float(transition_length_px))
-    sweep_length = float(max(0.0, float(planned_path_length_px) - transfer_length))
-    polylines = [
-        list(segment.get("action_points_xy") or [])
-        for segment in planned_sweep_segments
-    ]
-    polylines = [polyline for polyline in polylines if polyline]
-    _, _, turn_count, switch_count = path_motion_breakdown(
-        polylines, min_run_px=min_run_px
-    )
-    return {
-        "sweep_length_px": float(sweep_length),
-        "transfer_length_px": float(transfer_length),
-        "turn_count": int(turn_count),
-        "contact_switch_count": int(switch_count),
-    }
-
-
-def _global_accounting_segments(
-    accounting_segments: List[Dict[str, object]],
-    selected_segments: List[Dict[str, object]],
-    origin_xy: Tuple[int, int],
-) -> List[Dict[str, object]]:
-    """Convert the carried trajectory's accounting segments to image coordinates.
-
-    Skeleton accounting segments and primitive sweep paths are region-local
-    inside the planner while the exported route is image-global. Mixing the
-    two coordinate spaces would place the footprint at the wrong position, so
-    the conversion happens once, here.
-    """
-
-    ox, oy = int(origin_xy[0]), int(origin_xy[1])
-    if accounting_segments:
-        return [
-            {
-                "action_points_xy": [
-                    [int(point[0]) + ox, int(point[1]) + oy]
-                    for point in segment["action_points_xy"]
-                ]
-            }
-            for segment in accounting_segments
-        ]
-    return [
-        {
-            "action_points_xy": [
-                [int(point[0]), int(point[1])]
-                for point in segment["action_points_xy"]
-            ]
-        }
-        for segment in selected_segments
-    ]
-
-
-def action_routes_for_mask(
+def candidate_pools_for_mask(
     mask: np.ndarray,
     settings: ActionPointSettings,
     *,
     component_labels: np.ndarray | None = None,
     component_stats: np.ndarray | None = None,
-    region_diagnostics: Optional[List[Dict[str, object]]] = None,
-    carrier_selector: Optional[Callable[[Sequence[object], int], int]] = None,
 ) -> List[Dict[str, object]]:
-    """Return one route per independent actionable target, each with its pool.
+    """Split one final mask into actionable targets and their candidate pools.
 
-    ``region_diagnostics`` is an optional out-parameter for offline audits: it
-    records every target's status and candidate pool. It never changes
-    behaviour.
-
-    ``carrier_selector`` is passed straight through to per-target planning. It
-    is the decision layer's entry point and carries no decision logic here.
-    Because it receives the target's ``region_index``, a caller may also
-    return per-target choices computed elsewhere (e.g. after joint
-    sequencing).
+    This is the frozen geometry kernel's only public entry point: it returns
+    target masks, candidate objects, coverage masks and motion decompositions,
+    and stops there. Ranking, costing and ordering are the decision layer's.
     """
-
     binary = np.asarray(mask, dtype=bool)
     if not binary.any():
         return []
-    routes: List[Dict[str, object]] = []
-    region_index = 0
-    for component in _route_source_components(
-        binary,
-        settings,
-        component_labels=component_labels,
+    targets = _route_source_components(
+        binary, settings, component_labels=component_labels,
         component_stats=component_stats,
-    ):
-        group_mask = np.asarray(component["group_mask"], dtype=bool)
+    )
+    routes = []
+    for region_index, component in enumerate(targets, start=1):
         gx1, gy1, gx2, gy2 = [int(value) for value in component["group_bbox_xyxy"]]
-        region_index += 1
         route = _tool_coverage_route_for_region(
-            group_mask,
-            [gx1, gy1, gx2, gy2],
-            settings,
+            np.asarray(component["group_mask"], dtype=bool),
+            [gx1, gy1, gx2, gy2], settings,
             region_index=region_index,
-            carrier_selector=carrier_selector,
         )
-        route.pop("covered_mask", None)
-        if not route["points"]:
-            if region_diagnostics is not None:
-                region_diagnostics.append(
-                    {
-                        "region_index": int(region_index),
-                        "status": "no_route_points",
-                        "region_area_pixels": int(group_mask.sum()),
-                    }
-                )
-            continue
-        route["instance_id"] = len(routes)
-        if region_diagnostics is not None:
-            record = {
-                "region_index": int(region_index),
-                "status": "planned",
-                "region_area_pixels": int(group_mask.sum()),
-                "carried_trajectory_type": str(
-                    route.get("trajectory_primitive_type", "branch_sweep")
-                ),
-                "planned_path_length_px": float(
-                    route.get("planned_path_length_px", 0.0)
-                ),
-                "trajectory_candidates": [
-                    dict(candidate) for candidate in route.get(
-                        "trajectory_candidates", []
-                    )
-                ],
-            }
-            region_diagnostics.append(record)
-        route["path_bbox_xyxy"] = [
-            int(value) for value in component["group_bbox_xyxy"]
-        ]
-        route["route_mask"] = np.asarray(component["group_mask"], dtype=bool)
-        route["bbox_xyxy"] = [int(value) for value in component["group_bbox_xyxy"]]
-        route["mask_component_count"] = int(component["group_component_count"])
-        route["route_component_count"] = int(component["group_component_count"])
         route["route_source_area_pixels"] = int(component["group_area"])
         route["route_group_area_pixels"] = int(component["group_area"])
         route["route_cluster_gap_px"] = float(component["cluster_gap_px"])
-        route["action_target_core_radius_px"] = float(
-            component.get(
-                "action_target_core_radius_px",
-                settings.action_target_core_radius_px,
-            )
-        )
-        route["action_target_split_from_thin_bridge"] = bool(
-            component.get("split_from_thin_bridge", False)
-        )
-        route["action_target_source_core_count"] = int(
-            component.get("source_core_count", 0)
-        )
+        route["action_target_core_radius_px"] = float(component["action_target_core_radius_px"])
+        route["action_target_split_from_thin_bridge"] = bool(component["split_from_thin_bridge"])
         routes.append(route)
     return routes
