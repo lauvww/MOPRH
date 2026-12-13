@@ -64,6 +64,12 @@ class DecisionNode:
     plan_selectable: bool = True
     pass_id: str = ""
     fragment_index: int = 0
+    motion_direction: str = "forward"
+    #: Declared sweep length and in-pass turn count. They are facts the unit
+    #: already carries in ``raw_descriptors``; the decision layer keeps them as
+    #: explicit fields so feature construction never has to guess a key.
+    sweep_length_px: float = 0.0
+    local_turn_count: int = 0
     invalid_reasons: List[str] = field(default_factory=list)
 
     @property
@@ -73,21 +79,8 @@ class DecisionNode:
         return (self.plan_id, self.geometry_unit_id)
 
     @property
-    def continues_previous_pass(self) -> bool:
-        """True when this node is a later fragment of the same physical pass.
-
-        A pass split into several fragments is still one continuous motion:
-        entering a continuation is not a hand-off, so the transition into it
-        carries no engagement and no heading change.
-
-        Both halves of the identity are required. ``fragment_index > 0`` alone
-        is not enough: a declared pass id is what says *which* pass is being
-        continued, so a node whose fragment counter was reset for a new pass
-        (``fragment_index == 0``) can never be mistaken for a continuation, and
-        a bare fragment index with no pass id cannot claim continuity either.
-        """
-
-        return bool(self.pass_id) and int(self.fragment_index) > 0
+    def fragment_key(self) -> tuple:
+        return (self.plan_id, self.pass_id, self.fragment_index, self.motion_direction)
 
 
 @dataclass

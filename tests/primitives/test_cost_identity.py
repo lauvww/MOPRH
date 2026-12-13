@@ -12,6 +12,7 @@ import pytest
 from PIL import Image
 
 from cleaning.decision.cost_model import ExecutionCostModel
+from cleaning.contracts.pose import continues_motion_pass
 from cleaning.representation.pipeline import build_candidate_task_set
 from utils.settings import resolve_action_point_settings
 from pathlib import Path
@@ -54,7 +55,8 @@ def _plan_priced_through_units(plan):
             source.exit_pose,
             following.entry_pose,
             MODEL,
-            continuous=int(following.raw_descriptors.get("fragment_index", 0)) > 0,
+            continuous=continues_motion_pass(source.fragment_key, following.fragment_key,
+                                             source.exit_pose, following.entry_pose),
         )
         transfer += events["transfer_length_px"]
         hop_turns += events["turn_count"]

@@ -1,7 +1,12 @@
-"""Declared-geometry baseline: a deterministic, cost-free interface filler.
+"""Declared-geometry baseline: a structural control, **not** a decision model.
 
-It exists so the pipeline has a runnable decision model before any learned one
-is connected. Its rules are deliberately not a decision heuristic:
+This is the "what does the contract already say" arm. It is kept so the learned
+decoder and the cost-only search can be compared against a decision that uses
+no cost and no learned bias at all. It must not be presented as a planner: it
+does not optimise anything, and on a problem where the declared order is the
+expensive one it will (correctly) report the expensive answer.
+
+Its rules are deliberately not a decision heuristic:
 
 1. **coverage gate first.** A plan is only eligible when its own declared
    coverage reaches the target's requirement. Coverage is a hard constraint,
@@ -15,8 +20,9 @@ is connected. Its rules are deliberately not a decision heuristic:
    any cost comparison.
 
 The route order is a deterministic feasible walk over the selected units, not
-an optimisation: the baseline answers "what does the contract say", and the
-joint planner answers "what is best".
+an optimisation. In short: this baseline answers "what does the contract say",
+``JointCostBaseline`` answers "what is cheapest", and ``RrncoDecisionModel``
+answers "what does the joint policy choose". Only the last two are planners.
 """
 
 from __future__ import annotations
@@ -28,7 +34,10 @@ from ..model_interface import DecisionModel
 
 
 class DeclaredGeometryBaseline(DecisionModel):
+    """Structural control: coverage gate, declared plan, declared variant."""
+
     model_id = "declared-geometry-baseline/1"
+    is_formal_decision_model = False
 
     @staticmethod
     def _requirements(problem) -> Dict[str, float]:

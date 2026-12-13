@@ -151,7 +151,32 @@ def test_baseline_is_a_decision_model():
     assert isinstance(DeclaredGeometryBaseline(), DecisionModel)
 
 
-def test_rrnco_refuses_to_answer_without_a_network():
+def test_rrnco_loads_the_pinned_checkpoint_exactly():
+    """Every pretrained tensor is loaded: no missing key, no unexpected key."""
+
+    from cleaning.decision.models.rrnco.loader import load_policy
+
+    checkpoint = REPO_ROOT / "checkpoints" / "ATSP" / "epoch_199.ckpt"
+    if not checkpoint.is_file():
+        pytest.skip("pinned RRNCO checkpoint is not present in this working copy")
+    policy, report = load_policy()
+    assert report.checkpoint_tensors == 468
+    assert report.loaded_tensors == 468
+    assert report.missing_keys == 0
+    assert report.unexpected_keys == 0
+    assert report.pretrained_parameters == 3379495
+    assert report.checkpoint_sha256 == "0775f27aeb2abfb80ca19cd6365ce887fb71c2f925da247988f171b1fcff1cd3"
+    # The adapter is new and separately accounted; it is never claimed to come
+    # from the checkpoint.
+    assert report.adapter_parameters > 0
+    assert {name for name, p in policy.named_parameters() if p.requires_grad} == {
+        name for name, _ in policy.named_parameters() if name.startswith("adapter.")
+    }
+
+
+def test_rrnco_solves_a_real_problem():
+    """The model answers with a legal decision instead of refusing."""
+
     from cleaning.decision.models.rrnco.model import RrncoDecisionModel
 
     full = np.ones((4, 4), dtype=bool)
@@ -159,18 +184,70 @@ def test_rrnco_refuses_to_answer_without_a_network():
         "target-A:plan:000-a", fraction=1.0, order=0.0, coverage_mask=full, required=True
     )
     problem = build_decision_problem(_task_set([plan]), MODEL)
-    with pytest.raises(NotImplementedError, match="not implemented in this stage"):
-        RrncoDecisionModel().solve(problem)
-    assert isinstance(RrncoDecisionModel(), DecisionModel)
+    result = RrncoDecisionModel().solve(problem)
+    validate_decision(problem, result)
+    assert result.legal, result.failure_reasons
+    assert result.selected_plan_ids == ["target-A:plan:000-a"]
+    assert result.metadata["decision_audit"]["optimality_proven"] is False
+    assert len(result.metadata["decision_audit"]["checkpoint"]["sha256"]) == 64
 
 
-def test_no_fake_encoder_or_decoder_files_exist():
+def test_rrnco_reports_missing_checkpoint_instead_of_falling_back(tmp_path):
+    from cleaning.decision.models.rrnco.model import RrncoDecisionModel
+
+    with pytest.raises(FileNotFoundError, match="checkpoint not found"):
+        RrncoDecisionModel(checkpoint_root=tmp_path)
+
+
+def test_rrnco_rejects_a_checkpoint_with_a_foreign_tensor():
+    """A partial or padded weight mapping is an error, never a silent load."""
+
+    from cleaning.decision.models.rrnco.loader import CheckpointLoadError, load_policy
+    from cleaning.decision.models.rrnco.weights import load_verified_tensors
+
+    checkpoint = REPO_ROOT / "checkpoints" / "ATSP" / "epoch_199.ckpt"
+    if not checkpoint.is_file():
+        pytest.skip("pinned RRNCO checkpoint is not present in this working copy")
+    tensors, metadata = load_verified_tensors()
+    padded = dict(tensors)
+    padded["policy.encoder.not_a_real_layer.weight"] = tensors[
+        "policy.encoder.init_embedding.init_embed.weight"
+    ]
+    with pytest.raises(CheckpointLoadError, match="missing|unexpected"):
+        load_policy(metadata=metadata, tensors=padded)
+
+
+def test_rrnco_module_contains_real_implementation_not_stubs():
+    """The old "no stub" guard, updated for a real implementation.
+
+    The point of the original assertion was that an empty ``encoder.py`` or
+    ``decoder.py`` must not be shipped behind a real model id. Now that the
+    network exists, the guard becomes: the module has no placeholder markers and
+    every implementation file carries actual torch modules or tensor loading.
+    """
+
     rrnco = REPO_ROOT / "cleaning" / "decision" / "models" / "rrnco"
     names = {path.name for path in rrnco.glob("*.py")}
-    assert names == {"__init__.py", "checkpoint_loader.py", "model.py"}, (
-        "only the checkpoint verifier and the refusing model may exist; an empty "
-        f"encoder/decoder stub must not be shipped, found {sorted(names)}"
-    )
+    allowed = {
+        "__init__.py",
+        "checkpoint_loader.py",
+        "weights.py",
+        "encoder.py",
+        "decoder.py",
+        "features.py",
+        "network.py",
+        "loader.py",
+        "model.py",
+    }
+    assert names == allowed, f"unexpected rrnco module files: {sorted(names ^ allowed)}"
+    for name in allowed - {"__init__.py"}:
+        source = (rrnco / name).read_text(encoding="utf-8")
+        assert "NotImplementedError" not in source, f"{name} is still a stub"
+        assert "raise AssertionError(\"unreachable\")" not in source, f"{name} has dead code"
+    for name in ("encoder.py", "decoder.py", "network.py"):
+        source = (rrnco / name).read_text(encoding="utf-8")
+        assert "nn.Module" in source and "torch" in source, f"{name} is not a torch module"
+    assert "load_state_dict" in (rrnco / "loader.py").read_text(encoding="utf-8")
 
 
 def test_checkpoint_metadata_is_verified_against_the_manifest():

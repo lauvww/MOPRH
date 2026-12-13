@@ -19,9 +19,15 @@ PRISM 的当前代码主线对应两篇论文，并通过一个数据合同连�
 ./.conda/bin/python main.py represent --input data/mask_64B/val/001-20260526.png \
   --output /tmp/prism-task/scene-001.json
 
-# CandidateTaskSet → 决策 + 统一路线数据
+# CandidateTaskSet → 决策 + 统一路线数据（默认模型：rrnco 联合决策）
 ./.conda/bin/python main.py plan --input /tmp/prism-task/scene-001.json \
   --output /tmp/prism-task/scene-001-route.json
+
+# 对照臂：声明顺序基线 / 无神经提议的成本搜索
+./.conda/bin/python main.py plan --input scene-001.json --output route.json \
+  --model declared_geometry
+./.conda/bin/python main.py plan --input scene-001.json --output route.json \
+  --model joint_cost
 
 # 可选初始位姿（开放路径起点）
 ./.conda/bin/python main.py plan --input scene-001.json --output route.json \
@@ -41,7 +47,7 @@ from cleaning import plan_candidate_task_set
 
 settings = load_representation_settings()
 task_set = build_candidate_task_set(mask, settings, task_id="scene-001")
-problem, result, route = plan_candidate_task_set(task_set)
+problem, result, route = plan_candidate_task_set(task_set)  # 默认 rrnco 联合决策
 ```
 
 仓库根是 PEP 420 命名空间包（没有 `__init__.py`），所以外部项目仍可 `import PRISM.utils` 使用冻结几何内核；但 `import PRISM.cleaning` 会被守卫直接拒绝——同一个包两个模块名会产生重复类对象。

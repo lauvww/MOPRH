@@ -25,7 +25,7 @@ import pytest
 from PIL import Image
 
 from cleaning.configuration import load_representation_settings
-from cleaning.contracts.pose import poses_from_polylines
+from cleaning.contracts.pose import poses_from_polylines, continues_motion_pass
 from cleaning.decision.cost_model import ExecutionCostModel
 from cleaning.decision.problem_builder import build_decision_problem
 from cleaning.decision.transition_model import transition_events
@@ -279,7 +279,8 @@ def test_problem_matrix_and_plan_accounting_agree():
                     first.exit_pose,
                     second.entry_pose,
                     MODEL,
-                    continuous=second.continues_previous_pass,
+                    continuous=continues_motion_pass(first.fragment_key, second.fragment_key,
+                                                     first.exit_pose, second.entry_pose),
                 )
                 transfer += events["transfer_length_px"]
                 hop_turns += events["turn_count"]

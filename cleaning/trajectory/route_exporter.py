@@ -80,6 +80,7 @@ def export_trajectory(
             "failure_reasons": list(decision_result.failure_reasons),
             "coverage_status": dict(decision_result.coverage_status),
             "cost_breakdown": dict(decision_result.cost_breakdown),
+            "metadata": dict(decision_result.metadata),
         },
     }
     if bool(export.get("include_action_sequences", True)):
@@ -97,7 +98,8 @@ def export_trajectory(
 
             turn_angle_deg = load_turn_threshold_degrees()
         sequences = expand_routes(
-            routes, turn_run_px=turn_run_px, turn_angle_deg=turn_angle_deg
+            routes, turn_run_px=turn_run_px, turn_angle_deg=turn_angle_deg,
+            initial_pose=initial_pose,
         )
         payload["action_sequences"] = [_action_payload(sequence) for sequence in sequences]
         if cost_model is not None:

@@ -74,7 +74,16 @@ def test_represent_then_plan_is_legal(tmp_path):
         assert first_plan["alternative_group_id"] is not None
 
     plan = _run(
-        ["plan", "--input", str(task_json), "--output", str(route_json)], tmp_path
+        [
+            "plan",
+            "--input",
+            str(task_json),
+            "--output",
+            str(route_json),
+            "--model",
+            "declared_geometry",
+        ],
+        tmp_path,
     )
     assert plan["legal"] is True, plan
     assert plan["selected_plans"] > 0
@@ -129,7 +138,18 @@ def test_plan_does_not_regenerate_the_task_set(tmp_path):
     _run(["represent", "--input", str(MASK), "--output", str(task_json)], tmp_path)
     before_json = task_json.read_bytes()
     before_npz = task_json.with_suffix(".npz").read_bytes()
-    _run(["plan", "--input", str(task_json), "--output", str(tmp_path / "route.json")], tmp_path)
+    _run(
+        [
+            "plan",
+            "--input",
+            str(task_json),
+            "--output",
+            str(tmp_path / "route.json"),
+            "--model",
+            "declared_geometry",
+        ],
+        tmp_path,
+    )
     assert task_json.read_bytes() == before_json
     assert task_json.with_suffix(".npz").read_bytes() == before_npz
 
@@ -149,6 +169,8 @@ def test_plan_reports_a_missing_archive(tmp_path):
             str(task_json),
             "--output",
             str(tmp_path / "route.json"),
+            "--model",
+            "declared_geometry",
         ],
         cwd=REPO_ROOT,
         capture_output=True,
@@ -156,3 +178,44 @@ def test_plan_reports_a_missing_archive(tmp_path):
     )
     assert result.returncode != 0
     assert "geometry archive not found" in (result.stderr + result.stdout)
+
+
+def test_the_default_model_is_the_joint_neural_decision_model(tmp_path):
+    """An omitted ``--model`` must run the neural model, not a baseline.
+
+    The default is asserted through its provenance record rather than through
+    timing: ``decision.model_id`` is written by whichever model answered, so it
+    is the one fact that cannot be mistaken for another model's output.
+    """
+
+    if not MASK.is_file():
+        pytest.skip(f"dataset mask not available: {MASK}")
+    checkpoint = REPO_ROOT / "checkpoints" / "ATSP" / "epoch_199.ckpt"
+    if not checkpoint.is_file():
+        pytest.skip("pinned RRNCO checkpoint is absent; the default model cannot load")
+    task_json = tmp_path / "scene.json"
+    route_json = tmp_path / "route.json"
+    _run(["represent", "--input", str(MASK), "--output", str(task_json)], tmp_path)
+    summary = _run(
+        ["plan", "--input", str(task_json), "--output", str(route_json)], tmp_path
+    )
+    assert summary["legal"] is True, summary
+    route = json.loads(route_json.read_text(encoding="utf-8"))
+    assert route["decision_model"] == "rrnco/joint-decoder/1"
+    audit = route["decision"]["metadata"]["decision_audit"]
+    assert audit["optimality_proven"] is False
+    assert len(audit["checkpoint"]["sha256"]) == 64
+
+
+def test_missing_checkpoint_is_an_error_not_a_fallback(tmp_path):
+    """The default model must refuse, never quietly answer as a baseline."""
+
+    task_json = tmp_path / "scene.json"
+    represent_mask = MASK if MASK.is_file() else None
+    if represent_mask is None:
+        pytest.skip(f"dataset mask not available: {MASK}")
+    _run(["represent", "--input", str(represent_mask), "--output", str(task_json)], tmp_path)
+    from cleaning.decision.models.rrnco.model import RrncoDecisionModel
+
+    with pytest.raises(FileNotFoundError, match="checkpoint not found"):
+        RrncoDecisionModel(checkpoint_root=tmp_path / "no-checkpoint-here")

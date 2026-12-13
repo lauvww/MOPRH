@@ -21,7 +21,7 @@ import numpy as np
 from ..contracts.enums import ExecutionRole
 from ..contracts.geometry import coverage_area, coverage_geometry
 from ..contracts.motion_plan import MotionPlan
-from ..contracts.pose import CONTIGUOUS_EPSILON_PX
+from ..contracts.pose import CONTIGUOUS_EPSILON_PX, continues_motion_pass
 from ..representation.geometry_descriptors import candidate_descriptors
 from .motion_unit_builder import pass_descriptors, primitive_family, split_candidate_into_units
 from .variant_builder import build_direction_variants
@@ -55,7 +55,9 @@ def _hop_events(forward_units, turn_threshold_deg: float):
     for source, target in zip(forward_units, forward_units[1:]):
         if source.exit_pose is None or target.entry_pose is None:
             continue
-        if int(target.raw_descriptors.get("fragment_index", 0)) > 0:
+        if continues_motion_pass(
+            source.fragment_key, target.fragment_key, source.exit_pose, target.entry_pose
+        ):
             continue
         distance = math.hypot(
             target.entry_pose.x - source.exit_pose.x,
@@ -70,7 +72,7 @@ def _hop_events(forward_units, turn_threshold_deg: float):
             delta = (
                 target.entry_pose.heading_rad - source.exit_pose.heading_rad + math.pi
             ) % (2 * math.pi) - math.pi
-            if abs(delta) >= threshold_rad:
+            if abs(delta) > 1e-12 and abs(delta) >= threshold_rad:
                 entry_turns += 1
     return entry_turns, entry_switches
 

@@ -13,7 +13,7 @@ from typing import List, Optional
 import numpy as np
 
 from ..contracts.candidate_task_set import CandidateTaskSet
-from ..contracts.pose import Pose
+from ..contracts.pose import Pose, continues_motion_pass
 from .contracts.decision_problem import DecisionNode, DecisionProblem, PlanGroup
 from .coverage_constraints import build_coverage_constraints
 from .transition_model import build_transition_costs, initial_transition_costs
@@ -74,9 +74,9 @@ def build_decision_problem(
                 descriptors = unit.raw_descriptors
                 internal = cost_model.time_s(
                     sweep_length_px=float(descriptors.get("sweep_length_px", 0.0)),
-                    transfer_length_px=float(descriptors.get("transfer_length_px", 0.0)),
+                    transfer_length_px=0.0,
                     turn_count=int(descriptors.get("turn_count", 0)),
-                    contact_switch_count=int(descriptors.get("contact_switch_count", 0)),
+                    contact_switch_count=0,
                 )
                 nodes.append(
                     DecisionNode(
@@ -100,6 +100,9 @@ def build_decision_problem(
                         plan_selectable=selectable_plans.get(unit.plan_id, True),
                         pass_id=str(descriptors.get("pass_id", "")),
                         fragment_index=int(descriptors.get("fragment_index", 0)),
+                        motion_direction=unit.motion_direction,
+                        sweep_length_px=float(descriptors.get("sweep_length_px", 0.0)),
+                        local_turn_count=int(descriptors.get("turn_count", 0)),
                         invalid_reasons=list(unit.geometry_validity.reasons),
                     )
                 )
@@ -111,12 +114,11 @@ def build_decision_problem(
         if nodes
         else np.zeros((0, 0), dtype=bool)
     )
-    # A node that continues a previously started pass is priced as a
-    # continuation no matter which unit precedes it in the route: the flag is a
-    # property of the arrival node. The hop matrix reads it per arrival node;
-    # the opening cost is separate because the route's first unit has no
-    # predecessor at all.
-    continuous = [node.continues_previous_pass for node in nodes]
+    continuous = np.asarray([
+        [continues_motion_pass(a.fragment_key, b.fragment_key, a.exit_pose, b.entry_pose)
+         for b in nodes]
+        for a in nodes
+    ], dtype=bool).reshape(len(nodes), len(nodes))
     costs, feasible = build_transition_costs(
         entries,
         exits,

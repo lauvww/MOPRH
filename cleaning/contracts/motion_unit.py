@@ -58,6 +58,15 @@ class MotionUnit:
             raise ValueError("exit_pose must be a Pose or None")
 
     @property
+    def fragment_key(self) -> tuple:
+        return (
+            self.plan_id,
+            str(self.raw_descriptors.get("pass_id", "")),
+            int(self.raw_descriptors.get("fragment_index", 0)),
+            self.motion_direction,
+        )
+
+    @property
     def primitive_family(self) -> str:
         value = str(self.primitive_type)
         if value in {PrimitiveType.BRANCH.value, "branch_sweep"}:

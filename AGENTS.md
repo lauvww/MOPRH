@@ -29,13 +29,18 @@
 | `cleaning/decision/problem_builder.py` | CandidateTaskSet → DecisionProblem，纯数据映射，不复制几何 |
 | `cleaning/decision/candidate_evaluator.py` | 只读候选声明（descriptors / coverage），不重新栅格化 |
 | `cleaning/decision/coverage_constraints.py` | 覆盖约束的构建与判定（按 origin 对齐） |
-| `cleaning/decision/motion_constraints.py` | 必执行、互斥 plan、方向变体唯一、顺序合法性的判定 |
 | `cleaning/decision/transition_model.py` | 真实 entry/exit 的有向转移与初始位姿代价 |
+| `cleaning/decision/constraint_manager.py` | 五类判定的唯一实现：必执行、替代互斥、变体唯一、路线完整性、覆盖；`PlanCatalog`/`PlanStructure`/`JointState`/`allowed_mask` 供解码器、搜索与 validator 共用 |
+| `cleaning/decision/motion_constraints.py` | `constraint_manager` 的稳定导出路径（不再有自己的第二份判定） |
 | `cleaning/decision/cost_model.py` | 全流程唯一执行成本实现 |
-| `cleaning/decision/validator.py` / `evaluator.py` | 汇总结论 / 独立成本复算 |
+| `cleaning/decision/joint_solver.py` | 同一套 `allowed_mask` 上的成本感知 beam 搜索（`JointSearchSettings`、`NoFeasibleDecisionError`、`solve_joint`） |
+| `cleaning/decision/route_refinement.py` | 只改已选集合的顺序：插入邻域 + 连续性/可行性检查 + 同一 `action_cost`；不重选 |
+| `cleaning/decision/validator.py` / `evaluator.py` | 纯判官汇总结论 / 独立成本复算 |
 | `cleaning/decision/model_interface.py` | 唯一模型调用点 `DecisionModel.solve` |
-| `cleaning/decision/baselines/declared_geometry.py` | 覆盖硬闸 → 声明顺序第一个；不做成本排序 |
-| `cleaning/decision/models/rrnco/` | 仅 checkpoint 校验 + 明确 `NotImplementedError`；本阶段不实现网络 |
+| `cleaning/decision/models/rrnco/` | 真实联合决策模型：`weights` 受限反序列化 → `loader` 严格键对齐 → `encoder`/`decoder`（冻结权重）+ `adapter`（新参数）→ `network` 自回归解码 → `model` 输出 DecisionResult |
+| `cleaning/decision/training.py` | 无专家标签策略改进接口；`policy_gradient_step` 可跑一步反传，`run_training` 永远抛 `TrainingDisabledError` |
+| `cleaning/decision/baselines/declared_geometry.py` | 结构对照：覆盖硬闸 → 声明顺序第一个；`is_formal_decision_model=False` |
+| `cleaning/decision/baselines/joint_cost.py` | 成本对照：与神经模型同一搜索、无神经提议 |
 | `cleaning/trajectory/` | 按决策结果只读组装/导出；不重新选择 |
 | `configs/` | 唯一配置来源；`base.yaml` 内联全部工具/数据标定，其它 yaml 只 `extends: base.yaml` |
 | `utils/` | 冻结几何内核（被 `cleaning` 引用）；不改几何语义 |
@@ -58,7 +63,8 @@
 - 候选采样与相邻目标聚类间距 120 px；轨迹段合并距离为 2 个工具半径，即 150 px。两个参数语义不同，不得混用。
 - 三族候选几何不得改义。`utils/workspace.py` 是足迹/覆盖几何单一实现；`utils/planner.py` 只保留 `candidate_pools_for_mask` 及其依赖。
 - 任何几何改动必须用 12 张 `golden_00c1387` 逐字段验证，不得重生成 fixture。黄金测试锚定**候选几何**（候选行、目标面积、bbox），不再锚定已删除的旧导出结构。
-- 禁止 import Ground_SAM、RRNCO、rl4co、tensordict 或训练源码。RRNCO 本阶段不适配、不训练；唯一未来接口是 `model_interface.py` 与 `models/rrnco/`。
+- 禁止 import Ground_SAM、RRNCO、rl4co、tensordict 或训练源码。RRNCO 的网络在 `cleaning/decision/models/rrnco/` 内用 `torch.nn` 原语独立复现，只读 `checkpoints/` 张量；本仓库不训练、不生成权重。
+- 神经模型缺失/校验失败时必须显式报错，不得静默退回 `DeclaredGeometryBaseline`。
 - 禁止 `PRISM.` 前缀导入。仓库根是 PEP 420 命名空间包（无 `__init__.py`）：外部仍可 `import PRISM.utils`，但 `import PRISM.cleaning` 会被 `cleaning/__init__.py` 的守卫拒绝。
 
 ## 环境、安全、入口
@@ -72,6 +78,7 @@
   ./.conda/bin/python main.py plan --input task_set.json --output route.json
   ```
   `represent` 不调用决策模型；`plan` 不重新生成表示与运动单元；NPZ 自动派生为同 stem 的 `.npz`。
+  `plan` 的默认模型是 `rrnco`（`cleaning/decision/models/rrnco/`），需要 `checkpoints/ATSP/epoch_199.ckpt`；缺权重或缺 torch 会显式报错，不会静默退回基线。`--model declared_geometry` / `--model joint_cost` 是两个对照臂。
 
 ## 必要验证
 

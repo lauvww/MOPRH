@@ -16,6 +16,7 @@ from PIL import Image
 
 from cleaning.contracts.enums import ExecutionRole
 from cleaning.decision.cost_model import ExecutionCostModel
+from cleaning.contracts.pose import continues_motion_pass
 from cleaning.representation.pipeline import build_candidate_task_set
 from utils.settings import resolve_action_point_settings
 
@@ -155,7 +156,8 @@ def test_unit_costs_plus_transitions_reproduce_the_plan_cost():
                     source.exit_pose,
                     following.entry_pose,
                     model,
-                    continuous=int(following.raw_descriptors.get("fragment_index", 0)) > 0,
+                    continuous=continues_motion_pass(source.fragment_key, following.fragment_key,
+                                                     source.exit_pose, following.entry_pose),
                 )
                 transfer += events["transfer_length_px"]
                 hop_turns += events["turn_count"]

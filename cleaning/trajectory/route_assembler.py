@@ -46,6 +46,8 @@ def assemble_routes(task_set, decision_result):
                 "variant_id": unit.variant_id,
                 "motion_direction": unit.motion_direction,
                 "geometry": geometry,
+                "raw_descriptors": deepcopy(unit.raw_descriptors),
+                "fragment_key": list(unit.fragment_key),
                 "planned_sweep_segments": [
                     {"action_points_xy": deepcopy(line)} for line in lines
                 ],

@@ -1,5 +1,17 @@
-"""Decision models. Only RRNCO is anticipated (and only as a verified gap)."""
+"""Decision models: the learned joint decoder, plus its verified weights."""
 
-from .rrnco import CHECKPOINT_SHA256, RrncoDecisionModel, load_checkpoint_metadata
+from .rrnco import (
+    CHECKPOINT_SHA256,
+    RrncoArchitecture,
+    RrncoDecisionModel,
+    load_checkpoint_metadata,
+    load_policy,
+)
 
-__all__ = ["CHECKPOINT_SHA256", "RrncoDecisionModel", "load_checkpoint_metadata"]
+__all__ = [
+    "CHECKPOINT_SHA256",
+    "RrncoArchitecture",
+    "RrncoDecisionModel",
+    "load_checkpoint_metadata",
+    "load_policy",
+]

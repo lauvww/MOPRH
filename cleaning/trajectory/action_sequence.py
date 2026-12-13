@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from utils.workspace import polyline_length, polyline_turn_count
 
-from ..contracts.pose import CONTIGUOUS_EPSILON_PX
+from ..contracts.pose import CONTIGUOUS_EPSILON_PX, Pose, continues_motion_pass
 
 SWEEP = "sweep"
 TRANSFER = "transfer"
@@ -151,6 +151,8 @@ def expand_route(
     turn_angle_deg: float,
     previous_exit_xy: Optional[Tuple[float, float]] = None,
     previous_heading_rad: Optional[float] = None,
+    previous_fragment_key=None,
+    initial_engagement: bool = False,
 ) -> UnifiedActionSequence:
     """Expand one assembled route into a unified action sequence.
 
@@ -182,6 +184,14 @@ def expand_route(
         for segment in (route.get("planned_sweep_segments") or [])
     ]
     passes = [polyline for polyline in passes if polyline]
+    continuation = bool(
+        previous_exit_xy is not None and passes
+        and continues_motion_pass(
+            previous_fragment_key, route.get("fragment_key"),
+            Pose(*previous_exit_xy, previous_heading_rad),
+            Pose(*passes[0][0], _heading(passes[0])[0]),
+        )
+    )
     for index, polyline in enumerate(passes):
         if index == 0:
             hand_off_from = previous_exit_xy
@@ -196,7 +206,7 @@ def expand_route(
                 float(polyline[0][0]) - float(hand_off_from[0]),
                 float(polyline[0][1]) - float(hand_off_from[1]),
             )
-        if hand_off_from is None or distance > CONTIGUOUS_EPSILON_PX:
+        if hand_off_from is None or distance > CONTIGUOUS_EPSILON_PX or (index == 0 and initial_engagement):
             sequence.extend([MotionAction(kind=CONTACT_SWITCH, start_xy=_start(polyline))])
         if distance > 0.0:
             sequence.extend(
@@ -211,9 +221,10 @@ def expand_route(
             )
 
         entry_heading, exit_heading = _heading(polyline)
-        if hand_off_heading is not None and entry_heading is not None:
+        if (hand_off_heading is not None and entry_heading is not None
+                and not (index == 0 and continuation)):
             delta = _wrap(entry_heading - hand_off_heading)
-            if abs(delta) >= math.radians(float(turn_angle_deg)):
+            if abs(delta) > 1e-12 and abs(delta) >= math.radians(float(turn_angle_deg)):
                 sequence.extend(
                     [
                         MotionAction(
@@ -230,6 +241,12 @@ def expand_route(
             angle_threshold_deg=float(turn_angle_deg),
             min_run_px=float(turn_run_px),
         )
+        # A fragment's declared turns retain the complete-pass measurement
+        # horizon. Re-sampling each fragment (or reversed raster) would reset
+        # that horizon and invent turns that the decision never selected.
+        descriptors = route.get("raw_descriptors", {})
+        if len(passes) == 1 and "turn_count" in descriptors:
+            turns = int(descriptors["turn_count"])
         sequence.extend(
             [
                 MotionAction(
@@ -246,7 +263,7 @@ def expand_route(
 
 
 def expand_routes(
-    routes, *, turn_run_px: float, turn_angle_deg: float
+    routes, *, turn_run_px: float, turn_angle_deg: float, initial_pose=None
 ) -> List[UnifiedActionSequence]:
     """Expand every assembled route, threading each exit into the next entry.
 
@@ -256,15 +273,18 @@ def expand_routes(
     """
 
     sequences: List[UnifiedActionSequence] = []
-    previous_exit_xy: Optional[Tuple[float, float]] = None
-    previous_heading_rad: Optional[float] = None
-    for route in routes:
+    previous_exit_xy = (initial_pose.x, initial_pose.y) if initial_pose is not None else None
+    previous_heading_rad = initial_pose.heading_rad if initial_pose is not None else None
+    previous_fragment_key = None
+    for position, route in enumerate(routes):
         sequence = expand_route(
             route,
             turn_run_px=turn_run_px,
             turn_angle_deg=turn_angle_deg,
             previous_exit_xy=previous_exit_xy,
             previous_heading_rad=previous_heading_rad,
+            previous_fragment_key=previous_fragment_key,
+            initial_engagement=position == 0,
         )
         sequences.append(sequence)
         passes = [
@@ -275,4 +295,5 @@ def expand_routes(
         if passes:
             previous_exit_xy = _end(passes[-1])
             previous_heading_rad = _heading(passes[-1])[1]
+            previous_fragment_key = route.get("fragment_key")
     return sequences

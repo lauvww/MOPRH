@@ -1,41 +1,155 @@
-"""RRNCO decision model: the contract, without a faked network.
+"""The single RRNCO decision model: load, decode one joint decision, audit it.
 
-This class exists so the pipeline has one named place where a learned joint
-planner plugs in. It intentionally contains no encoder, no decoder and no
-weights loading: writing those now would mean shipping an untrained network
-behind a real model id, which is worse than an honest gap.
+``solve`` is a pure function of the ``DecisionProblem``:
 
-Next stage's required contract (not yet implemented):
+1. gate plans and index the structure with :mod:`constraint_manager`;
+2. encode once with the frozen network plus the trained adapter;
+3. autoregressively decode plans, direction variants and order together;
+4. optionally refine only the *order* of the decoded selection
+   (``refine_order``, default on, the same post-pass the cost baseline uses);
+5. build a ``DecisionResult``, then let ``validate_decision`` judge it and
+   ``evaluate_decision`` recompute its cost independently.
 
-* ``encoder(problem) -> embeddings`` must consume a ``DecisionProblem``
-  directly (plan groups, per-slot variants, directed transition matrix,
-  initial pose) and must not re-derive geometry from masks;
-* ``decoder(embeddings, problem) -> selection`` must emit a plan id per group,
-  then one variant per geometry slot of each chosen plan, i.e. exactly the
-  structure ``validate_decision`` checks;
-* ``solve()`` must return a ``DecisionResult`` whose ``execution_order`` is a
-  valid open path under ``transition_feasible``;
-* training and weights stay outside this repository; only the verified
-  checkpoint in ``checkpoints/ATSP/epoch_199.ckpt`` may be read, through
-  ``checkpoint_loader.load_checkpoint_metadata``.
+No fallback exists. A missing or mismatched checkpoint, a missing feature scale
+or an exhausted mask raises, because a decision attributed to this model must be
+its own.
 """
 
 from __future__ import annotations
 
+import time
+from typing import Dict, Optional
+
+from ...constraint_manager import (
+    NoFeasibleDecisionError,
+    build_plan_structure,
+    coverage_shortfall,
+)
 from ...contracts.decision_result import DecisionResult
+from ...evaluator import evaluate_decision
+from ...route_refinement import improve_order
 from ...model_interface import DecisionModel
+from ...validator import validate_decision
+from .loader import LoadReport, load_policy
 
 
 class RrncoDecisionModel(DecisionModel):
-    model_id = "rrnco/not-implemented"
+    """Joint plan/variant/order decision by one autoregressive neural policy."""
 
-    def __init__(self, *, checkpoint_root=None) -> None:
-        self._checkpoint_root = checkpoint_root
+    model_id = "rrnco/joint-decoder/1"
+
+    def __init__(
+        self,
+        *,
+        checkpoint_root=None,
+        seed: int = 0,
+        temperature: float = 1.0,
+        sample: bool = False,
+        freeze_pretrained: bool = True,
+        refine_order: bool = True,
+        policy=None,
+        report: Optional[LoadReport] = None,
+    ) -> None:
+        if policy is None:
+            policy, report = load_policy(
+                root=checkpoint_root, freeze_pretrained=freeze_pretrained
+            )
+        elif report is None:
+            raise ValueError("an injected policy must come with its LoadReport")
+        self.policy = policy
+        self.report = report
+        self.seed = int(seed)
+        self.temperature = float(temperature)
+        self.sample = bool(sample)
+        self.refine_order = bool(refine_order)
+    # -- inference ------------------------------------------------------------
 
     def solve(self, problem) -> DecisionResult:
-        raise NotImplementedError(
-            "RrncoDecisionModel.solve is not implemented in this stage. The joint "
-            "plan-selection + variant-selection + open-route decoder is the next "
-            "stage's work; see the class docstring for the required contract and "
-            "checkpoint_loader for the verified weights."
+        started = time.perf_counter()
+        structure = build_plan_structure(problem)
+        encoded = self.policy.prepare(problem, structure, seed=self.seed, grad=False)
+        try:
+            state, log_probability, actions = self.policy.rollout(
+                problem,
+                structure,
+                encoded,
+                sample=self.sample,
+                temperature=self.temperature,
+            )
+        except ValueError as exc:
+            raise NoFeasibleDecisionError(
+                "the joint decoder reached a dead end under the declared masks: "
+                f"{exc}"
+            ) from exc
+
+        refinements = 0
+        if self.refine_order:
+            state, refinements = improve_order(problem, state)
+
+        order = [problem.nodes[index].unit_id for index in state.order]
+        result = DecisionResult(
+            task_id=problem.task_id,
+            selected_plan_ids=[structure.plan_ids[index] for index in state.chosen],
+            selected_unit_ids=list(order),
+            selected_variant_ids={
+                problem.nodes[index].unit_id: problem.nodes[index].variant_id
+                for index in state.order
+            },
+            execution_order=list(order),
+            model_id=self.model_id,
         )
+        validate_decision(problem, result)
+        if not result.legal:
+            raise NoFeasibleDecisionError(
+                "the decoder produced a decision the contract rejects: "
+                + "; ".join(result.failure_reasons)
+            )
+        result.cost_breakdown = evaluate_decision(problem, result)
+        if abs(result.cost_breakdown["total_s"] - state.cost) > 1e-6:
+            raise ValueError(
+                "decoder's accumulated cost disagrees with independent evaluation: "
+                f"{state.cost} vs {result.cost_breakdown['total_s']}"
+            )
+
+        result.metadata["decision_audit"] = self._audit(
+            problem, structure, state, actions, log_probability, result
+        )
+        result.metadata["decision_audit"]["search"]["order_refinements"] = refinements
+        result.metadata["solve_time_s"] = time.perf_counter() - started
+        return result
+    def _audit(self, problem, structure, state, actions, log_probability, result) -> Dict[str, object]:
+        groups = {}
+        for index, plan_index in enumerate(state.chosen):
+            group = structure.catalog.groups[index]
+            groups[group.group_id] = {
+                "target_id": group.target_id,
+                "selected_plan_id": structure.plan_ids[plan_index],
+                "offered_plan_ids": [option.plan_id for option in group.options],
+            }
+        return {
+            "model_id": self.model_id,
+            "selected_plans": groups,
+            "selected_variants": dict(result.selected_variant_ids),
+            "execution_order": list(result.execution_order),
+            "search": {
+                "kind": "autoregressive_joint_rollout",
+                "actions": len(actions),
+                "temperature": self.temperature,
+                "sample": self.sample,
+                "seed": self.seed,
+                "policy_log_probability": float(log_probability),
+            },
+            "checkpoint": {
+                "sha256": self.report.checkpoint_sha256,
+                "tensors": self.report.checkpoint_tensors,
+                "missing_keys": self.report.missing_keys,
+                "unexpected_keys": self.report.unexpected_keys,
+            },
+            "parameters": {
+                "pretrained": self.report.pretrained_parameters,
+                "adapter": self.report.adapter_parameters,
+            },
+            "rejected_plans": dict(structure.catalog.rejected),
+            "coverage_shortfall_px": coverage_shortfall(problem, result),
+            "optimality_proven": False,
+        }

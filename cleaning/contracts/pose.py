@@ -3,11 +3,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-#: Two poses closer than this are the same point on the surface: the tool
-#: cannot be lifted and re-engaged without travelling, so no engagement event
-#: exists between them. It is a floating-point tolerance on pixel coordinates,
-#: not a physical clearance model. Both the plan's own engagement count and
-#: the transition matrix use this one value so they can never disagree.
+#: Coordinate tolerance for the declared geometric contact model, not a
+#: physical assertion that equal positions forbid a tool lift.
 CONTIGUOUS_EPSILON_PX = 1e-6
 
 
@@ -28,6 +25,30 @@ class Pose:
             raise ValueError("pose coordinates must be finite")
         if self.heading_rad is not None and not math.isfinite(float(self.heading_rad)):
             raise ValueError("pose heading must be finite or None")
+
+
+def continues_motion_pass(source_key, target_key, source_exit, target_entry) -> bool:
+    """Whether this *pair* joins adjacent fragments of one directed pass.
+
+    Keys are (plan_id, pass_id, fragment_index, motion_direction). A fragment
+    may be visited after an unrelated unit, but that hop is ordinary travel.
+    Local raster headings need not agree: in-pass turns already own the seam.
+    """
+
+    if source_key is None or target_key is None or source_exit is None or target_entry is None:
+        return False
+    plan, pass_id, index, direction = source_key
+    other_plan, other_pass, other_index, other_direction = target_key
+    if not pass_id or (plan, pass_id, direction) != (other_plan, other_pass, other_direction):
+        return False
+    if direction not in ("forward", "reverse"):
+        return False
+    step = 1 if direction == "forward" else -1
+    return (
+        int(other_index) == int(index) + step
+        and math.hypot(target_entry.x - source_exit.x, target_entry.y - source_exit.y)
+        <= CONTIGUOUS_EPSILON_PX
+    )
 
 
 def poses_from_polylines(polylines, origin_xy=(0.0, 0.0)):

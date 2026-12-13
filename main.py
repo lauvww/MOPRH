@@ -25,8 +25,10 @@ if str(_REPO_ROOT) not in sys.path:
 from cleaning.configuration import load_representation_settings  # noqa: E402
 from cleaning.contracts.pose import Pose  # noqa: E402
 from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline  # noqa: E402
+from cleaning.decision.baselines.joint_cost import JointCostBaseline  # noqa: E402
 from cleaning.decision.cost_model import load_execution_cost_model  # noqa: E402
 from cleaning.decision.evaluator import evaluate_decision  # noqa: E402
+from cleaning.decision.models.rrnco.model import RrncoDecisionModel  # noqa: E402
 from cleaning.decision.problem_builder import build_decision_problem  # noqa: E402
 from cleaning.decision.validator import validate_decision  # noqa: E402
 from cleaning.interfaces.candidate_task_set_io import (  # noqa: E402
@@ -36,7 +38,11 @@ from cleaning.interfaces.candidate_task_set_io import (  # noqa: E402
 from cleaning.representation.pipeline import build_candidate_task_set  # noqa: E402
 from cleaning.trajectory.route_exporter import export_trajectory  # noqa: E402
 
-_MODELS = {"declared_geometry": DeclaredGeometryBaseline}
+_MODELS = {
+    "declared_geometry": DeclaredGeometryBaseline,
+    "joint_cost": JointCostBaseline,
+    "rrnco": RrncoDecisionModel,
+}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -59,7 +65,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("--input", required=True, type=Path, help="CandidateTaskSet .json")
     plan.add_argument("--output", required=True, type=Path, help="output route .json")
-    plan.add_argument("--model", choices=sorted(_MODELS), default="declared_geometry")
+    plan.add_argument(
+        "--model",
+        choices=sorted(_MODELS),
+        default="rrnco",
+        help=(
+            "decision model (default: the joint neural model). A missing or "
+            "unverifiable checkpoint is an error, never a silent fallback to a baseline."
+        ),
+    )
     plan.add_argument(
         "--initial-pose",
         nargs=3,

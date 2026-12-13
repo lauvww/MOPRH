@@ -59,7 +59,12 @@ __all__ = [
 
 
 def plan_candidate_task_set(task_set, *, decision_model=None, cost_model=None, initial_pose=None):
-    """Run the joint decision layer and export the assembled route."""
+    """Run the joint decision layer and export the assembled route.
+
+    The default is the neural joint model. A missing or unverifiable checkpoint
+    raises instead of quietly substituting a baseline: a plan produced by a
+    different method must never be returned under this function's name.
+    """
 
     from .decision.cost_model import load_execution_cost_model
     from .decision.evaluator import evaluate_decision
@@ -72,9 +77,9 @@ def plan_candidate_task_set(task_set, *, decision_model=None, cost_model=None, i
             float(task_set.tool_profile.get("deployment_mm_per_px", 0.0))
         )
     if decision_model is None:
-        from .decision.baselines.declared_geometry import DeclaredGeometryBaseline
+        from .decision.models.rrnco.model import RrncoDecisionModel
 
-        decision_model = DeclaredGeometryBaseline()
+        decision_model = RrncoDecisionModel()
     problem = build_decision_problem(task_set, cost_model, initial_pose=initial_pose)
     result = decision_model.solve(problem)
     validate_decision(problem, result)

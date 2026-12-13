@@ -66,6 +66,8 @@ def transition_events(
     threshold = float(model.turn_threshold_deg)
     distance_px = math.hypot(target.x - source.x, target.y - source.y)
     if continuous:
+        if distance_px > CONTIGUOUS_EPSILON_PX:
+            raise ValueError("continuous fragments must share an endpoint")
         return {
             "transfer_length_px": 0.0,
             "heading_change_rad": 0.0,
@@ -75,7 +77,11 @@ def transition_events(
     heading_change = 0.0
     if source.heading_rad is not None and target.heading_rad is not None:
         heading_change = float(wrap_angle(target.heading_rad - source.heading_rad))
-    turns = int(abs(heading_change) >= math.radians(threshold))
+    turns = int(
+        source.heading_rad is not None and target.heading_rad is not None
+        and abs(heading_change) > 1e-12
+        and abs(heading_change) >= math.radians(threshold)
+    )
     contact_switch = int(distance_px > CONTIGUOUS_EPSILON_PX)
     return {
         "transfer_length_px": float(distance_px),
@@ -91,29 +97,22 @@ def build_transition_costs(
     model,
     *,
     feasible=None,
-    continuous: Optional[Sequence[bool]] = None,
+    continuous=None,
 ):
     """Directed ``exit_i -> entry_j`` cost matrix plus its feasibility mask.
 
-    ``continuous[j]`` marks nodes that are later fragments of an already
-    started pass. A hop *into* such a node is an intra-pass continuation, so it
-    is priced as zero: the tool never left the surface and never changed
-    heading. That keeps a plan's cost independent of how finely its geometry
-    was split.
-
-    This is a property of the **arrival node** ``j``, so it holds for every
-    ordered pair that ends at ``j``, not only for the predecessor a particular
-    route happens to use. The matrix therefore agrees with the route it is
-    used to price without having to know that route in advance.
+    ``continuous[i, j]`` identifies a verified directed fragment seam. It is
+    never an arrival-node flag: other predecessors still pay real travel.
     """
 
     n = len(entries)
     if len(exits) != n:
         raise ValueError("entry and exit pose counts differ")
     if continuous is None:
-        continuous = [False] * n
-    if len(continuous) != n:
-        raise ValueError("continuous flags must have one value per node")
+        continuous = np.zeros((n, n), dtype=bool)
+    continuous = np.asarray(continuous, dtype=bool)
+    if continuous.shape != (n, n):
+        raise ValueError("continuous must be a (node_count, node_count) pair matrix")
     costs = np.zeros((n, n), dtype=np.float64)
     legal = np.ones((n, n), dtype=bool) if feasible is None else np.asarray(feasible, dtype=bool).copy()
     np.fill_diagonal(legal, False)
@@ -129,7 +128,7 @@ def build_transition_costs(
                 source,
                 target,
                 model,
-                continuous=bool(continuous[j]),
+                continuous=bool(continuous[i, j]),
             )
             costs[i, j] = model.time_s(
                 sweep_length_px=0.0,
