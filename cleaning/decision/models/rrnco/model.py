@@ -49,6 +49,7 @@ class RrncoDecisionModel(DecisionModel):
         refine_order: bool = True,
         policy=None,
         report: Optional[LoadReport] = None,
+        adapter_metadata=None,
     ) -> None:
         if policy is None:
             policy, report = load_policy(
@@ -58,6 +59,7 @@ class RrncoDecisionModel(DecisionModel):
             raise ValueError("an injected policy must come with its LoadReport")
         self.policy = policy
         self.report = report
+        self.adapter_metadata = adapter_metadata
         self.seed = int(seed)
         self.temperature = float(temperature)
         self.sample = bool(sample)
@@ -149,6 +151,18 @@ class RrncoDecisionModel(DecisionModel):
                 "pretrained": self.report.pretrained_parameters,
                 "adapter": self.report.adapter_parameters,
             },
+            "adapter": (
+                None
+                if self.adapter_metadata is None
+                else {
+                    "format": "prism/rrnco-adapter/1",
+                    "epoch": int(self.adapter_metadata.epoch),
+                    "base_checkpoint_sha256": self.adapter_metadata.base_checkpoint_sha256,
+                    "dataset_manifest_hash": self.adapter_metadata.dataset_manifest_hash,
+                    "code_version": self.adapter_metadata.code_version,
+                    "random_seed": int(self.adapter_metadata.random_seed),
+                }
+            ),
             "rejected_plans": dict(structure.catalog.rejected),
             "coverage_shortfall_px": coverage_shortfall(problem, result),
             "optimality_proven": False,

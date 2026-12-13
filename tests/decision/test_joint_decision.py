@@ -7,6 +7,7 @@ same ``problem_builder`` the CLI uses, so nothing is a private shortcut.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -907,8 +908,242 @@ def test_decoding_is_reproducible(policy_and_report):
 
 
 @requires_checkpoint
-def test_training_interface_refuses_to_train(policy_and_report):
-    from cleaning.decision.training import TrainingDisabledError, run_training
+def test_the_decoder_is_device_agnostic():
+    """The same weights and seed must give the same decision on CPU and CUDA.
 
-    with pytest.raises(TrainingDisabledError, match="disabled"):
+    The masks and features arrive as numpy, so "runs on GPU" is not automatic:
+    every tensor the policy builds must follow the module's own device. This test
+    pins the two things that could silently differ -- the sampled neighbour set
+    inside the encoder and the level-0 logits -- and then the full greedy route.
+
+    The reference implementation drew its neighbours with the *global* RNG on the
+    tensor's device, which makes a CUDA run sample a different neighbourhood than a
+    CPU run from the same seed. Here the sample is drawn on a CPU copy, so both
+    devices see the same graph.
+    """
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is not available")
+
+    from cleaning.decision.constraint_manager import build_plan_structure
+    from cleaning.decision.models.rrnco.loader import load_policy
+
+    # A few groups, several slots, real distances, so the order is non-trivial.
+    mask = np.ones((6, 6), dtype=bool)
+    plans = []
+    for plan_index in range(3):
+        plan_id = f"target-A:plan:{plan_index}"
+        units = []
+        for slot in range(3):
+            for variant in ("forward", "reverse"):
+                x = float(plan_index * 600 + slot * 150)
+                units.append(
+                    _unit(
+                        plan_id,
+                        f"pass{slot}",
+                        variant,
+                        (x, 0.0),
+                        (x + 40.0, 0.0),
+                        mask,
+                        sweep=40.0,
+                    )
+                )
+        plans.append(_plan(plan_id, units, mask=mask))
+    problem = build_decision_problem(
+        _task_set([_region("target-A", plans, mask)], [_constraint("target-A", mask)]),
+        MODEL,
+    )
+    structure = build_plan_structure(problem)
+
+    cpu_policy, cpu_report = load_policy()
+    cpu_encoded = cpu_policy.prepare(problem, structure, seed=7, grad=False)
+    cpu_state, cpu_logp, cpu_actions = cpu_policy.rollout(
+        problem, structure, cpu_encoded, sample=False
+    )
+    cpu_first = cpu_policy.step_logits(
+        cpu_encoded, problem, structure, initial_state(structure)
+    )
+
+    gpu_policy, gpu_report = load_policy()
+    gpu_policy.cuda()
+    gpu_encoded = gpu_policy.prepare(problem, structure, seed=7, grad=False)
+    assert gpu_encoded.row.device.type == "cuda"
+    assert gpu_encoded.step_cost.device.type == "cuda"
+    assert gpu_encoded.transition_normalized.device.type == "cuda"
+    gpu_state, gpu_logp, gpu_actions = gpu_policy.rollout(
+        problem, structure, gpu_encoded, sample=False
+    )
+    gpu_first = gpu_policy.step_logits(
+        gpu_encoded, problem, structure, initial_state(structure)
+    )
+
+    # Same graph in, same first-step logits out (float32, different kernels).
+    assert torch.allclose(cpu_first, gpu_first.to("cpu"), atol=1e-4, rtol=1e-4)
+    assert cpu_actions == gpu_actions
+    assert cpu_state.order == gpu_state.order
+    assert cpu_state.cost == pytest.approx(gpu_state.cost, abs=1e-6)
+    assert float(cpu_logp) == pytest.approx(float(gpu_logp), abs=1e-4)
+
+    # Sampling must work on CUDA too: the generator has to live on the device.
+    generator = gpu_policy.action_generator(11)
+    state, logp, _actions, entropy = gpu_policy.rollout_with_trace(
+        problem, structure, gpu_encoded, sample=True, generator=generator
+    )
+    assert state.order
+    assert math.isfinite(float(logp)) and math.isfinite(float(entropy))
+    assert entropy.item() >= 0.0
+
+
+@requires_checkpoint
+def test_a_cpu_generator_cannot_drive_a_cuda_policy():
+    """A mismatched generator is an explicit error, not a device crash later."""
+
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA is not available")
+
+    from cleaning.decision.constraint_manager import build_plan_structure
+    from cleaning.decision.models.rrnco.loader import load_policy
+
+    mask = np.ones((4, 4), dtype=bool)
+    plan = _plan(
+        "target-A:plan:000-a",
+        [
+            _unit("target-A:plan:000-a", "pass0", "forward", (0, 0), (10, 0), mask),
+            _unit("target-A:plan:000-a", "pass0", "reverse", (10, 0), (0, 0), mask),
+        ],
+        required=True,
+        mask=mask,
+    )
+    problem = build_decision_problem(
+        _task_set([_region("target-A", [plan], mask)], [_constraint("target-A", mask)]),
+        MODEL,
+    )
+    structure = build_plan_structure(problem)
+    policy, _ = load_policy()
+    policy.cuda()
+    encoded = policy.prepare(problem, structure, seed=0, grad=False)
+    with pytest.raises(ValueError, match="generator is on cpu"):
+        policy.rollout(
+            problem,
+            structure,
+            encoded,
+            sample=True,
+            generator=torch.Generator(device="cpu"),
+        )
+
+
+@requires_checkpoint
+def test_the_trained_adapter_changes_the_greedy_decision():
+    """An adapter perturbation must reach the decoded route, not just the loss.
+
+    If the adapter were outside the decode path -- or if the encode were cached
+    across policies -- training could "reduce the loss" without changing any
+    decision. This checks the causal link: perturb one adapter tensor, decode
+    again, and the log-probabilities must differ.
+    """
+
+    from cleaning.decision.constraint_manager import build_plan_structure
+    from cleaning.decision.models.rrnco.loader import load_policy
+
+    mask = np.ones((6, 6), dtype=bool)
+    plans = []
+    for plan_index in range(2):
+        plan_id = f"target-A:plan:{plan_index}"
+        units = []
+        for slot in range(2):
+            for variant in ("forward", "reverse"):
+                x = float(plan_index * 500 + slot * 120)
+                units.append(
+                    _unit(plan_id, f"pass{slot}", variant, (x, 0.0), (x + 30.0, 0.0), mask, sweep=30.0)
+                )
+        plans.append(_plan(plan_id, units, mask=mask))
+    problem = build_decision_problem(
+        _task_set([_region("target-A", plans, mask)], [_constraint("target-A", mask)]),
+        MODEL,
+    )
+    structure = build_plan_structure(problem)
+
+    policy, _ = load_policy()
+    encoded = policy.prepare(problem, structure, seed=1, grad=False)
+    before = policy.step_logits(encoded, problem, structure, initial_state(structure))
+    before_reward = policy.adapter.cost_bias(
+        encoded.initial_cost / encoded.reference
+    ).detach().clone()
+
+    # Perturb the per-node feature branch: it produces a *node-dependent* logit
+    # term, so the change cannot cancel inside the softmax. (A scalar cost weight
+    # would be invisible whenever every legal action costs the same.)
+    with torch.no_grad():
+        policy.adapter.feature_bias[0].weight.mul_(2.0)
+        policy.adapter.feature_bias[2].bias.add_(0.5)
+    after_encoded = policy.prepare(problem, structure, seed=1, grad=False)
+    after = policy.step_logits(after_encoded, problem, structure, initial_state(structure))
+
+    assert torch.allclose(
+        before_reward,
+        policy.adapter.cost_bias(after_encoded.initial_cost / after_encoded.reference),
+    ), "the perturbation must be in the feature branch, not the cost term"
+    assert not torch.allclose(before, after, atol=1e-6), (
+        "the adapter's feature branch does not reach the decoded logits"
+    )
+    _state, logp, _actions = policy.rollout(problem, structure, after_encoded, sample=False)
+    assert math.isfinite(float(logp))
+
+
+@requires_checkpoint
+def test_training_entry_point_is_explicit_and_adapter_only(policy_and_report):
+    """Training is a real, explicit entry point -- and it can only move the adapter.
+
+    The old contract was "this repository refuses to train". That is no longer
+    true: adapter-only policy improvement is supported, so the guarantee that
+    matters is narrower and checkable -- there is exactly one entry point, it
+    refuses to run without a corpus/config, and the single-step interface it is
+    built from cannot optimise a pretrained tensor.
+    """
+
+    from cleaning.decision.training import (
+        ADAPTER_PARAMETER_COUNT,
+        AdamWSettings,
+        FrozenGuard,
+        TrainingDisabledError,
+        adapter_optimizer,
+        run_training,
+    )
+
+    policy, report = policy_and_report
+
+    # 1. No silent training: without a config there is no run.
+    with pytest.raises(TrainingDisabledError, match="config"):
         run_training()
+
+    # 2. The optimiser contains the adapter and nothing else.
+    optimizer = adapter_optimizer(policy, AdamWSettings(learning_rate=1e-4))
+    optimised = [
+        parameter for group in optimizer.param_groups for parameter in group["params"]
+    ]
+    assert sum(parameter.numel() for parameter in optimised) == ADAPTER_PARAMETER_COUNT
+    adapter_ids = {id(parameter) for parameter in policy.adapter_parameters()}
+    assert {id(parameter) for parameter in optimised} == adapter_ids
+    assert all(parameter.requires_grad for parameter in optimised)
+
+    # 3. The freeze guard covers every pretrained tensor and reports no drift.
+    guard = FrozenGuard(policy)
+    assert guard.parameter_count == report.pretrained_parameters
+    assert guard.max_delta(policy) == 0.0
+
+
+@requires_checkpoint
+def test_pretrained_weights_are_frozen_by_construction(policy_and_report):
+    """flipping a pretrained ``requires_grad`` is refused, not silently accepted."""
+
+    from cleaning.decision.training import AdamWSettings, AdapterShapeError, adapter_optimizer
+
+    policy, _ = policy_and_report
+    victim = policy.pretrained_parameters()[0]
+    victim.requires_grad_(True)
+    try:
+        with pytest.raises(AdapterShapeError, match="requires_grad=True"):
+            adapter_optimizer(policy, AdamWSettings())
+    finally:
+        victim.requires_grad_(False)
+    adapter_optimizer(policy, AdamWSettings())

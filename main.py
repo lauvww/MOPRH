@@ -45,6 +45,28 @@ _MODELS = {
 }
 
 
+def _decision_model(name: str, adapter=None):
+    """Build a decision model by name, optionally attaching a trained adapter.
+
+    An adapter only means anything together with the frozen network it was
+    trained against, so the base-sha256 check happens while loading, not later.
+    """
+
+    if adapter is None:
+        return _MODELS[name]()
+    if name != "rrnco":
+        raise ValueError(
+            f"--adapter only applies to the rrnco model; got --model {name}. "
+            "A baseline has no adapter to attach."
+        )
+    from cleaning.decision.models.rrnco.loader import load_policy
+    from cleaning.decision.training.checkpoint import load_adapter_checkpoint
+
+    policy, report = load_policy()
+    info = load_adapter_checkpoint(adapter, policy)
+    return RrncoDecisionModel(policy=policy, report=report, adapter_metadata=info)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="prism",
@@ -81,6 +103,52 @@ def _parser() -> argparse.ArgumentParser:
         metavar=("X", "Y", "HEADING_RAD"),
         default=None,
         help="optional open-route start pose",
+    )
+    plan.add_argument(
+        "--adapter",
+        type=Path,
+        default=None,
+        help=(
+            "trained adapter checkpoint (rrnco only). Its base sha256 must match the "
+            "pinned checkpoint; a mismatch is an error, not a silent fallback."
+        ),
+    )
+
+    train = sub.add_parser(
+        "train",
+        help=(
+            "Improve the RRNCO adapter with cost-referenced policy gradients; the "
+            "pinned encoder/decoder stay frozen and only adapter checkpoints are written."
+        ),
+    )
+    train.add_argument(
+        "--config", type=Path, default=_REPO_ROOT / "configs" / "training.yaml"
+    )
+    train.add_argument(
+        "--resume",
+        type=Path,
+        default=None,
+        help="adapter checkpoint to continue from (its base sha256 must match)",
+    )
+    train.add_argument(
+        "--smoke",
+        action="store_true",
+        help="one epoch on one instance: exercises the whole chain in seconds",
+    )
+    train.add_argument(
+        "--output-dir", type=Path, default=None, help="override training.output_dir"
+    )
+    train.add_argument(
+        "--evaluate-test",
+        action="store_true",
+        help="after training, run the one greedy pass over the test split",
+    )
+    train.add_argument(
+        "--evaluate-test-only",
+        type=Path,
+        default=None,
+        metavar="CHECKPOINT",
+        help="evaluate an existing adapter checkpoint on the test split and stop",
     )
     return parser
 
@@ -119,7 +187,7 @@ def _plan(args) -> int:
     cost_model = load_execution_cost_model(float(task_set.tool_profile["deployment_mm_per_px"]))
     initial_pose = Pose(*args.initial_pose) if args.initial_pose is not None else None
     problem = build_decision_problem(task_set, cost_model, initial_pose=initial_pose)
-    decision = _MODELS[args.model]().solve(problem)
+    decision = _decision_model(args.model, getattr(args, "adapter", None)).solve(problem)
     validate_decision(problem, decision)
     decision.cost_breakdown = evaluate_decision(problem, decision)
     payload = export_trajectory(
@@ -137,11 +205,89 @@ def _plan(args) -> int:
                 "selected_units": len(decision.selected_unit_ids),
                 "legal": decision.legal,
                 "total_s": decision.cost_breakdown.get("total_s"),
+                "adapter": (
+                    None
+                    if getattr(decision, "metadata", {}).get("decision_audit", {}).get("adapter") is None
+                    else {
+                        "epoch": decision.metadata["decision_audit"]["adapter"]["epoch"],
+                        "base_checkpoint_sha256": decision.metadata["decision_audit"]["adapter"][
+                            "base_checkpoint_sha256"
+                        ],
+                    }
+                ),
                 "output": str(args.output),
             },
             ensure_ascii=False,
         )
     )
+    return 0
+
+
+def _train(args) -> int:
+    """Run (or resume) adapter training, then optionally evaluate the test split."""
+
+    from cleaning.decision.training.trainer import Trainer, load_training_config, run_training
+
+    if args.evaluate_test_only is not None:
+        config = load_training_config(args.config)
+        if args.output_dir is not None:
+            config = type(config)(**{**config.as_dict(), "output_dir": str(args.output_dir)})
+        trainer = Trainer(config)
+        summary = trainer.evaluate_test(checkpoint=args.evaluate_test_only)
+        print(
+            json.dumps(
+                {
+                    "split": "test",
+                    "instances": summary["instances"],
+                    "mean_total_s": summary["mean_total_s"],
+                    "mean_joint_cost_reference_s": summary["mean_joint_cost_reference_s"],
+                    "paired_difference_mean_s": summary["paired_difference_mean_s"],
+                    "feasibility_rate": summary["feasibility_rate"],
+                    "checkpoint": str(args.evaluate_test_only),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
+
+    result = run_training(
+        config_path=args.config,
+        resume=args.resume,
+        smoke=args.smoke,
+        output_dir=args.output_dir,
+    )
+    print(
+        json.dumps(
+            {
+                "best_epoch": result.best_epoch,
+                "epochs_run": result.epochs_run,
+                "stopped_early": result.stopped_early,
+                "best_validation_cost": result.best_validation.get("mean_total_s"),
+                "output_dir": str(result.output_dir),
+                "seconds": round(result.total_seconds, 1),
+            },
+            ensure_ascii=False,
+        )
+    )
+    if args.evaluate_test:
+        config = load_training_config(args.config)
+        if args.output_dir is not None:
+            config = type(config)({**config.as_dict(), "output_dir": str(args.output_dir)})
+        trainer = Trainer(config)
+        summary = trainer.evaluate_test()
+        print(
+            json.dumps(
+                {
+                    "split": "test",
+                    "instances": summary["instances"],
+                    "mean_total_s": summary["mean_total_s"],
+                    "mean_joint_cost_reference_s": summary["mean_joint_cost_reference_s"],
+                    "paired_difference_mean_s": summary["paired_difference_mean_s"],
+                    "feasibility_rate": summary["feasibility_rate"],
+                },
+                ensure_ascii=False,
+            )
+        )
     return 0
 
 
@@ -151,6 +297,8 @@ def main(argv=None) -> int:
         return _represent(args)
     if args.command == "plan":
         return _plan(args)
+    if args.command == "train":
+        return _train(args)
     raise ValueError(f"unsupported command {args.command!r}")
 
 

@@ -217,15 +217,22 @@ class InitEmbedding(nn.Module):
         probe[:, index, index] = 1e6
         inverse = 1.0 / (probe + 1e-6)
         probs = (inverse / inverse.sum(dim=-1, keepdim=True)).reshape(batch * nodes, -1)
+        # The sample is drawn on the CPU copy so the frozen encoder receives the
+        # *same* neighbourhood regardless of the compute device: CUDA's RNG and
+        # CPU's RNG do not produce the same stream from the same seed, and the
+        # encoder's input must not depend on where the weights happen to live.
+        probs_cpu = probs.detach().to("cpu")
+        if generator.device.type != "cpu":
+            raise ValueError("the neighbour sampler requires a CPU generator")
         if self.sample_size <= nodes:
             sampled = torch.multinomial(
-                probs, self.sample_size, replacement=False, generator=generator
+                probs_cpu, self.sample_size, replacement=False, generator=generator
             )
         else:
-            sampled = torch.multinomial(probs, nodes, replacement=False, generator=generator)
+            sampled = torch.multinomial(probs_cpu, nodes, replacement=False, generator=generator)
             pad = self.sample_size - nodes
             sampled = torch.cat([sampled, sampled[:, :1].repeat(1, pad)], dim=1)
-        return sampled.reshape(batch, nodes, self.sample_size)
+        return sampled.to(distance.device).reshape(batch, nodes, self.sample_size)
 
     def forward(
         self,

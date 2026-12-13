@@ -13,11 +13,14 @@ logs/
 # Project-local conda environment (reproduced from environment.yaml)
 .conda/
 
-# Learned policy weights (data, not code). Deliberately NOT tracked: the file
-# is 40MB and nothing in this repository can regenerate it. checkpoints/
-# MANIFEST.json stays tracked and pins the sha256, tensor count and
-# architecture, so a fresh clone can verify whatever copy it is given and the
-# decision layer degrades to the deterministic sequencer when it is absent.
+# Learned policy weights (data, not code). Deliberately NOT tracked: the base
+# file is 40MB and nothing in this repository can regenerate it. checkpoints/
+# MANIFEST.json stays tracked and pins the sha256, tensor count and architecture,
+# so a fresh clone can verify whatever copy it is given. A missing or unverifiable
+# checkpoint is an explicit error at decision time -- the plan path does not fall
+# back to a deterministic sequencer, and the default `--model` is the neural one.
+# Adapter checkpoints written by `main.py train` live under results/ (also
+# ignored) and are never committed either.
 checkpoints/**/*.ckpt
 checkpoints/**/*.pt
 checkpoints/**/*.pth

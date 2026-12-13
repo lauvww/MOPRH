@@ -12,7 +12,7 @@ PRISM 的当前代码主线对应两篇论文，并通过一个数据合同连�
 
 ## 当前入口
 
-仓库主入口是 `main.py`，只有两个子命令：
+仓库主入口是 `main.py`，有三个子命令：
 
 ```bash
 # 最终 mask → CandidateTaskSet.json + CandidateTaskSet.npz（同 stem 自动派生）
@@ -29,12 +29,26 @@ PRISM 的当前代码主线对应两篇论文，并通过一个数据合同连�
 ./.conda/bin/python main.py plan --input scene-001.json --output route.json \
   --model joint_cost
 
+# 挂上训练好的 adapter（只对 rrnco 有效；base sha256 不符直接报错）
+./.conda/bin/python main.py plan --input scene-001.json --output route.json \
+  --adapter results/rrnco_training/best_adapter.ckpt
+
+# 训练 adapter（冻结 encoder/decoder，只落 adapter checkpoint）
+./.conda/bin/python main.py train --config configs/training.yaml
+
 # 可选初始位姿（开放路径起点）
 ./.conda/bin/python main.py plan --input scene-001.json --output route.json \
   --initial-pose 0 0 0
+
+# 只用 adapter 的无标签策略改进（冻结 encoder/decoder）
+./.conda/bin/python main.py train --config configs/training.yaml
+./.conda/bin/python main.py train --config configs/training.yaml --smoke
+./.conda/bin/python main.py train --config configs/training.yaml --resume results/rrnco_training/last_adapter.ckpt
 ```
 
-`represent` 不调用任何决策模型；`plan` 不重新生成表示与运动单元。输出 JSON 只含有限数值（写入时 `allow_nan=False`）。
+`represent` 不调用任何决策模型；`plan` 不重新生成表示与运动单元；`train` 只更新 `adapter.*`（22,530 参数），
+预训练 encoder/decoder 冻结并在每 epoch 校验 `max|Δ|` 严格为 0，只写 adapter checkpoint。
+输出 JSON 只含有限数值（写入时 `allow_nan=False`）。
 
 ## Python API
 

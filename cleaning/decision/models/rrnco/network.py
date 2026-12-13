@@ -18,6 +18,12 @@ One autoregressive loop decides plans, direction variants and order together:
 state is a :class:`JointState`, ``allowed_mask`` decides legality, and choosing
 any unit of a plan commits that plan and marks its slot done. Plan choice and
 mandatory-slot expansion are one transition, not three chained classifiers.
+
+Device handling is explicit, because the declared data arrives as numpy/masks
+while the network may live on a GPU. ``prepare`` places every tensor it builds
+on the policy's own device, ``step_logits`` builds its mask and index tensors
+there, and ``rollout`` keeps its generator and accumulator on that device.
+Nothing about the arithmetic changes: the same operations run in the same order.
 """
 
 from __future__ import annotations
@@ -195,6 +201,39 @@ class RrncoJointPolicy(nn.Module):
 
     # -- instance tensorisation ----------------------------------------------
 
+    @property
+    def device(self) -> torch.device:
+        """The device the pretrained weights live on; every input follows it."""
+
+        return next(self.parameters()).device
+
+    def _generator(self, seed: int) -> torch.Generator:
+        """A local, reproducible generator for *action* sampling.
+
+        It lives on the policy's device because ``torch.multinomial`` refuses a
+        generator on a different device than its probability tensor. The
+        encoder's neighbourhood sample is drawn separately (see
+        :meth:`OrderingEncoder._neighbour_indices`), on the CPU, so the frozen
+        encoder sees the same input on every device.
+        """
+
+        generator = torch.Generator(device=self.device)
+        generator.manual_seed(int(seed))
+        return generator
+
+    def action_generator(self, seed: int) -> torch.Generator:
+        """Public accessor for the sampling generator (same device as logits)."""
+
+        return self._generator(seed)
+
+    @staticmethod
+    def _encoder_generator(seed: int) -> torch.Generator:
+        """The CPU generator the frozen encoder's neighbour sampler consumes."""
+
+        generator = torch.Generator()
+        generator.manual_seed(int(seed))
+        return generator
+
     def prepare(
         self,
         problem,
@@ -205,13 +244,15 @@ class RrncoJointPolicy(nn.Module):
     ) -> EncodedInstance:
         """Encode one instance once. A local generator makes it reproducible."""
 
-        features = build_node_features(problem, structure).matrix
-        positions = standardize_positions(node_positions_mm(problem))
-        transition = normalized_transition(problem)
-        initial = normalized_initial(problem)
+        device = self.device
+        features = build_node_features(problem, structure).matrix.to(device)
+        positions = standardize_positions(node_positions_mm(problem)).to(device)
+        transition = normalized_transition(problem).to(device)
+        initial = normalized_initial(problem).to(device)
         step_cost, initial_cost, reference = step_cost_tables(problem)
-        generator = torch.Generator()
-        generator.manual_seed(int(seed))
+        step_cost = step_cost.to(device)
+        initial_cost = initial_cost.to(device)
+        generator = self._encoder_generator(seed)
 
         def encode():
             # The reference encoder is built for a plain coordinate+distance
@@ -273,7 +314,8 @@ class RrncoJointPolicy(nn.Module):
         """
 
         mask_np = allowed_mask(structure, problem, state)
-        mask = torch.from_numpy(mask_np)
+        device = encoded.row.device
+        mask = torch.from_numpy(mask_np).to(device)
         if not bool(mask.any()):
             raise ValueError("no legal action remains; the rollout cannot continue")
         step = len(state.order)
@@ -284,8 +326,8 @@ class RrncoJointPolicy(nn.Module):
             current = int(state.current)
         context = self.decoder.context_embedding(
             encoded.row,
-            torch.tensor([first]),
-            torch.tensor([current]),
+            torch.tensor([first], device=device),
+            torch.tensor([current], device=device),
             int(step),
         ).unsqueeze(1)
         raw = self.decoder.pointer(
@@ -336,18 +378,60 @@ class RrncoJointPolicy(nn.Module):
         never a silently truncated route.
         """
 
+        state, log_probability, actions, _entropy = self.rollout_with_trace(
+            problem,
+            structure,
+            encoded,
+            sample=sample,
+            temperature=temperature,
+            generator=generator,
+        )
+        return state, log_probability, actions
+
+    def rollout_with_trace(
+        self,
+        problem,
+        structure: PlanStructure,
+        encoded: EncodedInstance,
+        *,
+        sample: bool = False,
+        temperature: float = 1.0,
+        generator: Optional[torch.Generator] = None,
+    ) -> Tuple[JointState, torch.Tensor, List[int], torch.Tensor]:
+        """The rollout loop plus the summed per-step policy entropy.
+
+        :meth:`rollout` and the trainer both use this one loop, so the actions a
+        training run samples are produced by exactly the code the inference path
+        runs. The entropy term is returned separately because it is an
+        exploration signal, never part of the sampled decision's log-probability.
+        """
+
         state = initial_state(structure)
-        log_probability = torch.zeros(())
+        log_probability = torch.zeros((), device=encoded.row.device)
+        entropy = torch.zeros((), device=encoded.row.device)
         actions: List[int] = []
         while not is_complete(structure, state):
             logits = self.step_logits(
                 encoded, problem, structure, state, temperature=temperature
             )
             log_probs = F.log_softmax(logits, dim=-1)
+            probs = log_probs.exp()
+            step_entropy = -(probs * log_probs.clamp_min(-1e30)).sum()
+            entropy = entropy + step_entropy
             if sample:
+                if generator is None:
+                    raise ValueError("sample=True requires a generator on the policy's device")
+                # ``torch.Generator.device`` reports a bare "cuda", not "cuda:0",
+                # so compare device *types* and rely on the default index being
+                # the same one the parameters were moved to.
+                if generator.device.type != log_probs.device.type:
+                    raise ValueError(
+                        f"generator is on {generator.device} but the policy outputs on "
+                        f"{log_probs.device}; multinomial requires them to match"
+                    )
                 chosen = int(
                     torch.multinomial(
-                        log_probs.exp(),
+                        probs,
                         1,
                         generator=generator,
                     ).item()
@@ -366,4 +450,9 @@ class RrncoJointPolicy(nn.Module):
                 structure, problem, state, chosen, log_probability=float(log_probs[chosen])
             )
             actions.append(chosen)
-        return state, log_probability, actions
+            if len(actions) > structure.node_count:
+                raise ValueError(
+                    "the rollout ran longer than the node count; the action mask is not "
+                    "consuming slots"
+                )
+        return state, log_probability, actions, entropy
