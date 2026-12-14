@@ -33,12 +33,29 @@ def build_coverage_constraints(task_set) -> List[dict]:
     return constraints
 
 
+def node_covers_target(node, target_id: str) -> bool:
+    """Whether ``node``'s footprint contributes to ``target_id``'s requirement.
+
+    A node records the original source targets it covers in
+    ``coverage_target_ids`` (merged programs list all their source targets);
+    a node without that field falls back to its single ``target_id``.
+    """
+
+    target = str(target_id)
+    if str(getattr(node, "target_id", "")) == target:
+        return True
+    for item in getattr(node, "coverage_target_ids", ()) or ():
+        if str(item) == target:
+            return True
+    return False
+
+
 def evaluate_coverage(constraint: dict, nodes: Sequence) -> Dict[str, object]:
     """Judge one constraint against an already selected node set."""
 
     target_id = str(constraint.get("target_id", ""))
     minimum = float(constraint.get("minimum_fraction", 1.0))
-    applicable = [node for node in nodes if node.target_id == target_id]
+    applicable = [node for node in nodes if node_covers_target(node, target_id)]
     geometry = constraint.get("required_geometry")
     status: Dict[str, object] = {
         "constraint_id": str(constraint.get("constraint_id", "coverage")),

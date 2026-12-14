@@ -43,6 +43,51 @@ def _action_payload(sequence) -> dict:
     }
 
 
+_DECISION_RECORD_VERSION = "cleaning-decision-record/1.0"
+
+
+def _decision_record(decision_result) -> dict:
+    """JSON-safe serialisation of the joint decision (no live objects)."""
+
+    programs = []
+    for program in list(getattr(decision_result, "motion_programs", ()) or ()):
+        if hasattr(program, "as_dict"):
+            programs.append(program.as_dict())
+        elif isinstance(program, dict):
+            programs.append(dict(program))
+        else:
+            raise TypeError(
+                f"motion_programs entries must be pure data or expose as_dict(), got "
+                f"{type(program).__name__}"
+            )
+    record = {
+        "schema_version": _DECISION_RECORD_VERSION,
+        "motion_programs": programs,
+        "geometry_parameters": {
+            str(key): dict(value)
+            for key, value in dict(getattr(decision_result, "geometry_parameters", {}) or {}).items()
+        },
+        "generated_geometry_reference": {
+            str(key): dict(value)
+            for key, value in dict(
+                getattr(decision_result, "generated_geometry_reference", {}) or {}
+            ).items()
+        },
+        "selected_decompositions": dict(
+            getattr(decision_result, "selected_decompositions", {}) or {}
+        ),
+        "merged_target_groups": [
+            [str(item) for item in group]
+            for group in list(getattr(decision_result, "merged_target_groups", []) or [])
+        ],
+        "action_sequence_audit": [
+            dict(item) for item in list(getattr(decision_result, "action_sequence_audit", []) or [])
+        ],
+        "executed_slots": [str(item) for item in list(getattr(decision_result, "executed_slots", []) or [])],
+    }
+    return record
+
+
 def export_trajectory(
     task_set,
     decision_result,
@@ -83,6 +128,9 @@ def export_trajectory(
             "metadata": dict(decision_result.metadata),
         },
     }
+    # Joint decision record (pure data only): program specs, geometry
+    # parameters, references, organisation choices and the action audit.
+    payload["decision_record"] = _decision_record(decision_result)
     if bool(export.get("include_action_sequences", True)):
         # The expansion reads its two measurement constants from the same
         # calibration the representation used: the tool radius is the turn

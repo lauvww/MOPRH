@@ -75,6 +75,9 @@ class DecisionNode:
     program_id: str = ""
     #: Source targets the program consumes (a merged program lists all of them).
     source_target_ids: Tuple[str, ...] = ()
+    #: Original targets whose coverage requirement this unit's footprint fulfils.
+    #: Empty means "only ``target_id``".
+    coverage_target_ids: Tuple[str, ...] = ()
 
     @property
     def slot_id(self) -> str:

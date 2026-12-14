@@ -53,7 +53,13 @@ def _internal_cost(cost_model: ExecutionCostModel, descriptors: Dict[str, Any]) 
     )
 
 
-def decision_node_from_unit(unit, cost_model: ExecutionCostModel, *, program_id: str = "") -> DecisionNode:
+def decision_node_from_unit(
+    unit,
+    cost_model: ExecutionCostModel,
+    *,
+    program_id: str = "",
+    source_target_ids: Tuple[str, ...] = (),
+) -> DecisionNode:
     """Map one real ``MotionUnit`` into a decision node for the final view."""
 
     descriptors = dict(getattr(unit, "raw_descriptors", {}) or {})
@@ -82,6 +88,8 @@ def decision_node_from_unit(unit, cost_model: ExecutionCostModel, *, program_id:
         local_turn_count=int(descriptors.get("turn_count", 0)),
         invalid_reasons=list(unit.geometry_validity.reasons),
         program_id=str(program_id),
+        source_target_ids=tuple(str(item) for item in source_target_ids),
+        coverage_target_ids=tuple(str(item) for item in source_target_ids),
     )
     return node
 
@@ -110,7 +118,10 @@ def _register_program(context, draft: DraftOrganization, geometry) -> None:
                 if unit.geometry_unit_id != geometry_unit_id:
                     continue
                 variants[str(unit.variant_id)] = decision_node_from_unit(
-                    unit, context.cost_model, program_id=program_id
+                    unit,
+                    context.cost_model,
+                    program_id=program_id,
+                    source_target_ids=tuple(component.target_ids),
                 )
             context.slots[slot_id] = SlotState(
                 slot_id=slot_id,
@@ -308,6 +319,7 @@ def _apply_next_unit(context, action) -> None:
     context.current_fragment_key = node.fragment_key
     context.current_unit_id = node.unit_id
     context.current_node = node
+    context.invalidate_coverage_cache()
 
 
 def apply_action(context, action):

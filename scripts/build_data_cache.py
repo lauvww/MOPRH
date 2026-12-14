@@ -8,9 +8,7 @@ One entry point for data preparation:
 2. build the read-only static planning input (the ``DecisionProblem`` static
    view with domain + static skill graph) and cache it under the new schema
    ``morph-planning-input/1``;
-3. compact geometry masks (tight crops with shifted origins, equivalence
-   proven per constraint) so the archive stays small;
-4. write ``MANIFEST.json`` with the new schema identifier, per-file hashes and
+3. write ``MANIFEST.json`` with the new schema identifier, per-file hashes and
    the scene groups manifest reference.
 
 Old problem pickles and reference costs are never read.  Historical
@@ -51,27 +49,6 @@ def _sha256(path: Path) -> str:
 
 def _instance_id(mask_path: Path) -> str:
     return f"{mask_path.parent.name}/{mask_path.stem}"
-
-
-def _tight(record):
-    import numpy as np
-
-    if not isinstance(record, dict) or "mask" not in record:
-        return record
-    mask = np.asarray(record["mask"], dtype=bool)
-    if mask.ndim != 2 or mask.size == 0 or not mask.any():
-        return record
-    rows = np.flatnonzero(mask.any(axis=1))
-    cols = np.flatnonzero(mask.any(axis=0))
-    y0, y1 = int(rows[0]), int(rows[-1]) + 1
-    x0, x1 = int(cols[0]), int(cols[-1]) + 1
-    if (y0, x0) == (0, 0) and (y1, x1) == mask.shape:
-        return record
-    origin = record.get("origin_xy", [0, 0])
-    cropped = dict(record)
-    cropped["mask"] = np.ascontiguousarray(mask[y0:y1, x0:x1])
-    cropped["origin_xy"] = [int(origin[0]) + x0, int(origin[1]) + y0]
-    return cropped
 
 
 def build_one(job: dict) -> dict:

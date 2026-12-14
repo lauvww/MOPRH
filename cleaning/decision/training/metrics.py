@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from pathlib import Path
 from typing import Dict, Iterable, List, Sequence
 
@@ -78,11 +79,28 @@ def append_history_row(path, row: Dict[str, object]) -> Path:
     return path
 
 
+def json_safe(value):
+    """Recursively replace non-finite floats with ``None`` for strict JSON."""
+
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(item) for item in value]
+    if hasattr(value, "item") and callable(value.item):
+        try:
+            return json_safe(value.item())
+        except Exception:
+            return value
+    return value
+
+
 def write_summary(path, payload: Dict[str, object]) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
+        json.dumps(json_safe(payload), ensure_ascii=False, indent=2, allow_nan=False),
         encoding="utf-8",
     )
     return path

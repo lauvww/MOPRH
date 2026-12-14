@@ -39,14 +39,10 @@ from cleaning.interfaces.candidate_task_set_io import (  # noqa: E402
 from cleaning.representation.pipeline import build_candidate_task_set  # noqa: E402
 from cleaning.trajectory.route_exporter import export_trajectory  # noqa: E402
 
-def _decision_model(name: str, adapter=None):
-    """Build the single joint motion model, optionally attaching an adapter.
+def _decision_model(name: str = "rrnco", adapter=None):
+    """Build the single joint motion model, optionally attaching an adapter."""
 
-    ``name`` is kept for CLI compatibility and must be ``rrnco``; the old fixed
-    geometry baselines are no longer reachable from ``main.py plan``.
-    """
-
-    if name != "rrnco":
+    if name is not None and str(name) != "rrnco":
         raise ValueError(f"main.py plan only supports the MORPH joint policy; got {name!r}")
     if adapter is None:
         return RrncoDecisionModel()
@@ -261,7 +257,7 @@ def _train(args) -> int:
     if args.evaluate_test:
         config = load_training_config(args.config)
         if args.output_dir is not None:
-            config = type(config)({**config.as_dict(), "output_dir": str(args.output_dir)})
+            config = type(config)(**{**config.as_dict(), "output_dir": str(args.output_dir)})
         trainer = Trainer(config)
         summary = trainer.evaluate_test()
         print(

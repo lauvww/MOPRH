@@ -148,9 +148,14 @@ def build_decision_result(problem, context, *, model_id: str):
     motion_programs: List[Any] = []
     generated_plans: Dict[str, Any] = {}
     executed_slots: List[str] = []
-    for slot_id in context.slot_order:
-        slot = context.slots[slot_id]
-        if slot.executed_variant is None:
+    # executed_slots follows the real execution order, not the slot creation
+    # order: every select_next_unit execution record names its slot.
+    for record in context.executed_actions:
+        if record.get("kind") != "select_next_unit":
+            continue
+        slot_id = str(record.get("slot_id", ""))
+        slot = context.slots.get(slot_id)
+        if slot is None or slot.executed_variant is None:
             continue
         node = slot.variants[slot.executed_variant]
         executed_slots.append(slot_id)

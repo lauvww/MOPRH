@@ -18,6 +18,7 @@ separately as ``evaluation_only``: they are legality fixtures, not training data
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 from dataclasses import dataclass, field
@@ -45,6 +46,30 @@ class SplitManifest:
     evaluation_only: List[str]
     counts: Dict[str, Dict[str, int]]
     excluded: List[str] = field(default_factory=list)
+    #: Corpus manifest identity the split was drawn from (set when written).
+    dataset_manifest_hash: str = ""
+    dataset_manifest: str = ""
+    #: Hash of the scene_groups mapping the split was drawn from.
+    scene_groups_hash: str = ""
+    corpus_counts: Dict[str, int] = field(default_factory=dict)
+
+    def semantic_hash(self) -> str:
+        """Stable digest of the split's meaning (no timestamps)."""
+
+        payload = {
+            "seed": int(self.seed),
+            "groups": {
+                str(group_id): sorted(str(i) for i in ids)
+                for group_id, ids in sorted(self.groups.items())
+            },
+            "assignment": {
+                str(i): str(side) for i, side in sorted(self.assignment.items())
+            },
+            "evaluation_only": sorted(str(i) for i in self.evaluation_only),
+            "excluded": sorted(str(i) for i in self.excluded),
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
 
     def instances(self, split: str) -> List[str]:
         if split not in _SPLITS:
@@ -81,6 +106,11 @@ class SplitManifest:
             "splits": {split: self.instances(split) for split in _SPLITS},
             "evaluation_only": list(self.evaluation_only),
             "excluded": list(self.excluded),
+            "dataset_manifest": str(self.dataset_manifest),
+            "dataset_manifest_hash": str(self.dataset_manifest_hash),
+            "scene_groups_hash": str(self.scene_groups_hash),
+            "corpus_counts": dict(self.corpus_counts),
+            "split_manifest_hash": self.semantic_hash(),
         }
 
 
@@ -94,6 +124,17 @@ def load_scene_groups(path) -> Dict[str, str]:
     return {str(key): str(value) for key, value in groups.items()}
 
 
+def scene_groups_hash(groups: Dict[str, str]) -> str:
+    """Stable digest of the ``instance_id -> group_id`` mapping."""
+
+    encoded = json.dumps(
+        {str(key): str(value) for key, value in sorted(groups.items())},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def build_split(
     corpus: TaskSetCorpus,
     *,
@@ -103,6 +144,7 @@ def build_split(
     """Assign whole scene groups to train/val/test, never splitting one."""
 
     scene_groups = load_scene_groups(scene_groups_path)
+    groups_digest = scene_groups_hash(scene_groups)
     instance_ids = corpus.instance_ids()
     missing = [instance_id for instance_id in instance_ids if instance_id not in scene_groups]
     if missing:
@@ -186,6 +228,10 @@ def build_split(
         evaluation_only=evaluation_only,
         counts=counts,
         excluded=excluded,
+        dataset_manifest_hash=str(getattr(corpus, "manifest_sha256", "")),
+        dataset_manifest=str(getattr(corpus, "manifest_path", "")),
+        scene_groups_hash=groups_digest,
+        corpus_counts=dict(corpus.counts()) if hasattr(corpus, "counts") else {},
     )
 
 
@@ -221,4 +267,8 @@ def load_split(path) -> SplitManifest:
         evaluation_only=list(payload.get("evaluation_only", [])),
         counts=dict(payload.get("counts", {})),
         excluded=list(payload.get("excluded", [])),
+        dataset_manifest_hash=str(payload.get("dataset_manifest_hash", "")),
+        dataset_manifest=str(payload.get("dataset_manifest", "")),
+        scene_groups_hash=str(payload.get("scene_groups_hash", "")),
+        corpus_counts=dict(payload.get("corpus_counts", {})),
     )

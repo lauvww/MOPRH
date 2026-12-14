@@ -65,9 +65,9 @@ class StepMetrics:
 
 
 def adapter_optimizer(
-    policy: RrncoJointPolicy, settings: AdamWSettings
+    policy: RrncoJointPolicy, settings: AdamWSettings, *, optimizer: str = "adamw"
 ) -> torch.optim.Optimizer:
-    """AdamW over ``adapter.*`` only; count derives from the live module."""
+    """Adam/AdamW over ``adapter.*`` only; count derives from the live module."""
 
     trainable = [
         parameter
@@ -93,13 +93,24 @@ def adapter_optimizer(
             f"{len(frozen)} pretrained parameter(s) have requires_grad=True; the "
             "adapter-only contract requires them frozen"
         )
-    return torch.optim.AdamW(
-        trainable,
-        lr=float(settings.learning_rate),
-        betas=tuple(settings.betas),
-        eps=float(settings.eps),
-        weight_decay=float(settings.weight_decay),
-    )
+    kind = str(optimizer).lower()
+    if kind == "adam":
+        return torch.optim.Adam(
+            trainable,
+            lr=float(settings.learning_rate),
+            betas=tuple(settings.betas),
+            eps=float(settings.eps),
+            weight_decay=float(settings.weight_decay),
+        )
+    if kind == "adamw":
+        return torch.optim.AdamW(
+            trainable,
+            lr=float(settings.learning_rate),
+            betas=tuple(settings.betas),
+            eps=float(settings.eps),
+            weight_decay=float(settings.weight_decay),
+        )
+    raise ValueError(f"unsupported optimizer {optimizer!r}")
 
 
 class FrozenGuard:

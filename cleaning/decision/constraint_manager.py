@@ -30,7 +30,7 @@ import numpy as np
 
 from ..contracts.geometry import coverage_mask, coverage_origin
 from .candidate_evaluator import coverage_union, nodes_by_id
-from .coverage_constraints import coverage_failures
+from .coverage_constraints import coverage_failures, node_covers_target
 
 
 class NoFeasibleDecisionError(ValueError):
@@ -128,10 +128,17 @@ def build_plan_catalog(problem) -> PlanCatalog:
                 rejected[plan_id] = f"geometry slots without an executable variant: {empty}"
                 continue
             representatives = _representatives(problem, slots)
+            # A merged plan owns every source target its nodes declare; its
+            # representative footprints must satisfy all of their constraints.
+            group_targets = {str(group.target_id)}
+            for node in (problem.nodes[index] for index in range(len(problem.nodes)) if problem.nodes[index].plan_id == plan_id):
+                group_targets.update(str(t) for t in (getattr(node, "coverage_target_ids", ()) or ()))
+                if getattr(node, "source_target_ids", ()):
+                    group_targets.update(str(t) for t in node.source_target_ids)
             constraints = [
                 item
                 for item in problem.coverage_constraints
-                if item["target_id"] == group.target_id
+                if str(item["target_id"]) in group_targets
             ]
             _, errors = coverage_failures(constraints, representatives)
             if errors:
@@ -496,14 +503,14 @@ def check_merge_exclusivity(problem, result) -> List[str]:
     it is a contradiction: the merged plan already claims those pixels. The two
     are therefore alternatives, and selecting both is an error.
 
-    Target membership is read from the geometry record (``merge_group``) plus the
-    plan's own ``target_id``; no second notion of "which target a plan covers" is
-    introduced here.
+    Target membership is read from the node's claimed targets (``target_id``
+    plus ``coverage_target_ids`` / ``source_target_ids``); no second notion of
+    "which target a plan covers" is introduced here.
     """
 
     errors: List[str] = []
-    selected_plans = set(result.selected_plan_ids)
     by_id = nodes_by_id(problem)
+    selected_plans = set(result.selected_plan_ids)
     groups = [
         [str(target_id) for target_id in group]
         for group in list(getattr(result, "merged_target_groups", []) or [])
@@ -516,38 +523,30 @@ def check_merge_exclusivity(problem, result) -> List[str]:
             errors.append(f"merged_target_groups entry {group} lists a target twice")
     if not groups:
         return errors
-    # Units of the selected plans, grouped by the target each declares.
-    selected_by_target: Dict[str, List[str]] = {}
-    for unit_id in result.selected_unit_ids:
-        node = by_id.get(unit_id)
-        if node is not None:
-            selected_by_target.setdefault(str(node.target_id), []).append(unit_id)
+
+    def claimed(node) -> set:
+        values = {str(node.target_id)}
+        values.update(str(t) for t in (getattr(node, "coverage_target_ids", ()) or ()))
+        values.update(str(t) for t in (getattr(node, "source_target_ids", ()) or ()))
+        return values
+
     for group in groups:
-        inside = [target for target in group if target in selected_by_target]
-        if not inside:
-            continue
-        # A merged plan legitimately covers every target in its group. It does
-        # so through *one* plan whose units declare the group's own target id.
-        merged_targets = {
-            str(problem.nodes[index].target_id)
-            for index in range(len(problem.nodes))
-            if problem.nodes[index].plan_id in selected_plans
-            and str(problem.nodes[index].target_id) in group
-        }
-        separate = [
-            target
-            for target in inside
-            if any(
-                by_id[unit_id].plan_id not in selected_plans
-                for unit_id in selected_by_target[target]
-                if unit_id in by_id
-            )
-        ]
-        if merged_targets and separate:
+        group_set = set(group)
+        claimants: Dict[str, set] = {}
+        for unit_id in result.selected_unit_ids:
+            node = by_id.get(unit_id)
+            if node is None:
+                continue
+            touched = claimed(node) & group_set
+            if not touched:
+                continue
+            identity = str(getattr(node, "program_id", "") or node.plan_id)
+            claimants.setdefault(identity, set()).update(touched)
+        if len(claimants) > 1:
             errors.append(
                 "merged target group "
-                f"{group} is selected together with a separate plan for "
-                f"{sorted(separate)}; a merge and its constituents are mutually exclusive"
+                f"{group} is selected together with a separate plan; claimants: "
+                f"{ {key: sorted(value) for key, value in sorted(claimants.items())} }"
             )
     return errors
 
@@ -583,58 +582,11 @@ def check_decomposition_coverage(problem, result) -> List[str]:
         ]
         if not constraints:
             continue
-        applicable = [node for node in selected if node.target_id == target_id]
+        applicable = [node for node in selected if node_covers_target(node, target_id)]
         _statuses, failures = coverage_failures(constraints, applicable)
         for failure in failures:
             errors.append(f"decomposed target {target_id}: {failure}")
     return errors
-
-
-def instantiate_geometry(problem, result, region_masks=None, *, rebuild=None):
-    """Rebuild every decided geometry, or raise with the generator's own reason.
-
-    This is the explicit-failure path required of a parametric decision: a
-    geometry record that cannot be instantiated must *not* fall back to default
-    parameters. The caller supplies either a ``rebuild`` callable (reference ->
-    plan) or nothing, in which case the record's own presence is all that is
-    checked. A missing record for a decomposed or merged target is an error too,
-    because the decision then claims geometry it never declared.
-    """
-
-    references = dict(getattr(result, "generated_geometry_reference", {}) or {})
-    decomposed = dict(getattr(result, "selected_decompositions", {}) or {})
-    merged = [
-        set(str(target_id) for target_id in group)
-        for group in list(getattr(result, "merged_target_groups", []) or [])
-    ]
-    declared = {str(target_id) for target_id in references}
-    required = {
-        target_id
-        for target_id, mode in decomposed.items()
-        if str(mode) != "whole"
-    }
-    for group in merged:
-        required |= group
-    missing = sorted(required - declared)
-    if missing:
-        raise ValueError(
-            f"decision declares decomposed/merged geometry for {missing} but carries no "
-            "generated_geometry_reference for them; the geometry cannot be rebuilt"
-        )
-    if rebuild is None:
-        return {}
-    rebuilt = {}
-    for target_id, reference in sorted(references.items()):
-        mask = None
-        if region_masks is not None:
-            mask = region_masks.get(target_id)
-        built = rebuild(reference, mask)
-        if built is None:
-            raise ValueError(
-                f"geometry for target {target_id} could not be rebuilt from its record"
-            )
-        rebuilt[target_id] = built
-    return rebuilt
 
 
 def constraint_failures(problem, result) -> List[str]:
@@ -646,9 +598,164 @@ def constraint_failures(problem, result) -> List[str]:
         + check_direction_variants(problem, result)
         + check_geometry_validity(problem, result)
         + check_execution_order(problem, result)
+        + check_program_provenance(problem, result)
         + check_merge_exclusivity(problem, result)
         + check_decomposition_coverage(problem, result)
     )
+
+
+def check_program_provenance(problem, result) -> List[str]:
+    """Every original target is owned by exactly one program, consistently.
+
+    A result built from the joint policy carries its ``motion_programs`` (the
+    pure-data specs), ``generated_plans`` (the instantiated programs) and
+    ``generated_geometry_reference``.  The check enforces:
+
+    * every declared source target set is claimed by at most one program -- a
+      target registered twice is a contradiction, even when the two programs
+      happen to be geometry-identical;
+    * every original target that requires coverage is owned by a program;
+    * if the result carries generated plans, every selected plan belongs to a
+      declared program, every program with generated plans owns at least one
+      selected plan, and the program's declared source targets agree with its
+      generated component targets.
+    """
+
+    errors: List[str] = []
+    programs = list(getattr(result, "motion_programs", ()) or ())
+    generated = dict(getattr(result, "generated_plans", {}) or {})
+    references = dict(getattr(result, "generated_geometry_reference", {}) or {})
+    if not programs and not generated and not references:
+        # Even without explicit program specs, a decision whose selected nodes
+        # belong to two different programs for one target is contradictory.
+        node_owners: dict = {}
+        for unit_id in result.selected_unit_ids:
+            node = next((item for item in problem.nodes if item.unit_id == unit_id), None)
+            if node is None or not str(getattr(node, "program_id", "")):
+                continue
+            claimed = {str(node.target_id)}
+            claimed.update(str(t) for t in (getattr(node, "source_target_ids", ()) or ()))
+            for target in claimed:
+                node_owners.setdefault(target, set()).add(str(node.program_id))
+        for target, owner_ids in sorted(node_owners.items()):
+            if len(owner_ids) > 1:
+                errors.append(
+                    f"target {target!r} is claimed by more than one program: {sorted(owner_ids)}"
+                )
+        return errors
+
+    known_targets = {
+        str(item.get("target_id", ""))
+        for item in getattr(problem, "coverage_constraints", ())
+    }
+    known_targets.update(str(node.target_id) for node in problem.nodes)
+    known_targets.update(
+        str(t)
+        for node in problem.nodes
+        for t in (getattr(node, "source_target_ids", ()) or ())
+    )
+    known_targets.discard("")
+
+    declared: Dict[str, List[str]] = {}
+    for program in programs:
+        program_id = str(getattr(program, "program_id", ""))
+        if not program_id:
+            errors.append("motion_programs contains a program without program_id")
+            continue
+        if program_id in declared:
+            errors.append(f"motion_programs lists program {program_id!r} twice")
+            continue
+        sources = [str(t) for t in (getattr(program, "source_target_ids", ()) or ())]
+        if not sources:
+            errors.append(f"motion program {program_id!r} declares no source targets")
+
+        declared[program_id] = sources
+    for program_id, program in generated.items():
+        program_id = str(program_id)
+        sources = [str(t) for t in (getattr(program, "source_target_ids", ()) or ())]
+        if program_id not in declared:
+            declared[program_id] = sources
+        elif sorted(declared[program_id]) != sorted(sources):
+            errors.append(
+                f"program {program_id!r} source targets disagree between motion_programs "
+                f"{sorted(declared[program_id])} and generated_plans {sorted(sources)}"
+            )
+    for program_id, reference in references.items():
+        program_id = str(program_id)
+        sources = [str(t) for t in (reference.get("source_target_ids", ()) or ())]
+        if program_id not in declared:
+            declared[program_id] = sources
+        elif sorted(declared[program_id]) != sorted(sources):
+            errors.append(
+                f"program {program_id!r} source targets disagree between motion_programs "
+                f"{sorted(declared[program_id])} and generated_geometry_reference {sorted(sources)}"
+            )
+    if not declared:
+        return errors
+
+    owners: Dict[str, List[str]] = {}
+    for program_id, sources in declared.items():
+        if len(sources) != len(set(sources)):
+            errors.append(f"program {program_id!r} lists a source target twice: {sources}")
+        unknown = sorted(set(sources) - known_targets)
+        if unknown:
+            errors.append(f"program {program_id!r} claims unknown targets: {unknown}")
+        for target in sources:
+            owners.setdefault(target, []).append(program_id)
+    for target, program_ids in sorted(owners.items()):
+        if len(program_ids) > 1:
+            errors.append(
+                f"target {target!r} is claimed by more than one program: {sorted(program_ids)}"
+            )
+    unowned = sorted(target for target in known_targets if target not in owners)
+    if unowned:
+        errors.append(f"targets with no owning program: {unowned}")
+
+    generated_plan_owner: Dict[str, str] = {}
+    for program_id, program in generated.items():
+        program_id = str(program_id)
+        for component in getattr(program, "components", ()):
+            plan = getattr(component, "plan", None)
+            if plan is not None:
+                generated_plan_owner[str(plan.plan_id)] = program_id
+        declared_sources = sorted(declared.get(program_id, []))
+        actual_sources = sorted(
+            {
+                str(t)
+                for component in getattr(program, "components", ())
+                for t in (getattr(component, "target_ids", ()) or ())
+            }
+        )
+        if actual_sources and actual_sources != declared_sources:
+            errors.append(
+                f"generated program {program_id!r} component targets {actual_sources} "
+                f"disagree with declared source targets {declared_sources}"
+            )
+    if generated:
+        selected_plans = set(str(plan_id) for plan_id in result.selected_plan_ids)
+        stray = sorted(selected_plans - set(generated_plan_owner))
+        if stray:
+            errors.append(f"selected plans belong to no generated program: {stray}")
+        for program_id in sorted(generated):
+            plans = [
+                plan_id
+                for plan_id, owner in generated_plan_owner.items()
+                if owner == program_id
+            ]
+            if plans and not any(plan_id in selected_plans for plan_id in plans):
+                errors.append(f"program {program_id!r} generated plans but selected none")
+
+    by_id = nodes_by_id(problem)
+    for unit_id in result.selected_unit_ids:
+        node = by_id.get(unit_id)
+        if node is None:
+            continue
+        unit_program = str(getattr(node, "program_id", ""))
+        if unit_program and unit_program not in declared:
+            errors.append(
+                f"selected unit {unit_id} belongs to undeclared program {unit_program!r}"
+            )
+    return errors
 
 
 def coverage_shortfall(problem, result) -> Dict[str, int]:

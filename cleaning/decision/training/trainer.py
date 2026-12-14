@@ -39,7 +39,7 @@ from .checkpoint import (
 )
 from .dataset import TaskSetCorpus, resolve_corpus
 from .group_split import SplitManifest, build_split, load_split, write_split
-from .metrics import append_history_row, read_history, write_history, write_summary
+from .metrics import append_history_row, read_history, write_history, write_summary, json_safe
 from .policy_gradient import (
     AdamWSettings,
     FrozenGuard,
@@ -49,7 +49,7 @@ from .policy_gradient import (
 )
 from .reward import entropy_coefficient, group_advantages, sampling_temperature
 from .rollout_sampler import sample_group
-from .validation import evaluate_instance, summarise
+from .validation import cost_components, evaluate_instance, summarise
 
 
 class TrainingDisabledError(RuntimeError):
@@ -97,6 +97,10 @@ class TrainingConfig:
             raise ValueError("early_stopping_patience must be positive")
         if self.sampling_temperature <= 0:
             raise ValueError("sampling_temperature must be positive")
+        if int(self.log_every) < 1:
+            raise ValueError("log_every must be positive")
+        if int(self.validation_every) < 1:
+            raise ValueError("validation_every must be positive")
 
     @classmethod
     def from_mapping(cls, mapping: Dict[str, object]) -> "TrainingConfig":
@@ -138,6 +142,8 @@ class EpochRecord:
     mean_turn_s: float = float("nan")
     mean_contact_switch_s: float = float("nan")
     mean_initial_s: float = float("nan")
+    mean_internal_execution_s: float = float("nan")
+    mean_transition_s: float = float("nan")
     mean_coverage_min_fraction: float = 0.0
     trainable_gradients_nonzero: int = 0
     validation: Optional[Dict[str, object]] = None
@@ -229,6 +235,11 @@ class Trainer:
             config.device if torch.cuda.is_available() or config.device == "cpu" else "cpu"
         )
         self.policy.to(self.device)
+        if config.deterministic:
+            torch.use_deterministic_algorithms(True, warn_only=True)
+            if torch.backends.cudnn.is_available():
+                torch.backends.cudnn.deterministic = True
+                torch.backends.cudnn.benchmark = False
         self.optimizer = adapter_optimizer(
             self.policy,
             AdamWSettings(
@@ -236,6 +247,7 @@ class Trainer:
                 weight_decay=config.weight_decay,
                 gradient_clip_norm=config.gradient_clip_norm,
             ),
+            optimizer=config.optimizer,
         )
         self.guard = FrozenGuard(self.policy)
         if self.guard.parameter_count != self.report.pretrained_parameters:
@@ -245,6 +257,7 @@ class Trainer:
             )
         self.split: Optional[SplitManifest] = None
         self._best_epoch = 0
+        self._best_patience = 0
         self._best_validation: Dict[str, object] = {}
         self._history: List[Dict[str, object]] = []
         self._freeze_verified = False
@@ -263,29 +276,110 @@ class Trainer:
 
     def prepare_split(self, *, force: bool = False) -> SplitManifest:
         path = self.output_dir / "split_manifest.json"
+        scene_groups_path = self._absolute(self.config.scene_groups)
         if path.is_file() and not force:
-            self.split = load_split(path)
-        else:
-            manifest = build_split(
-                self.corpus,
-                scene_groups_path=self._absolute(self.config.scene_groups),
-                seed=self.config.random_seed,
-            )
-            write_split(
-                manifest,
-                path,
-                extra={
-                    "dataset_manifest": str(self.corpus.manifest_path),
-                    "dataset_manifest_hash": self.corpus.manifest_sha256,
-                    "corpus_counts": self.corpus.counts(),
-                },
-            )
+            manifest = load_split(path)
             self.split = manifest
+            self._verify_written_split(manifest)
+            self._validate_split()
+            return self.split
+        manifest = build_split(
+            self.corpus,
+            scene_groups_path=scene_groups_path,
+            seed=self.config.random_seed,
+        )
+        write_split(
+            manifest,
+            path,
+            extra={
+                "dataset_manifest": str(self.corpus.manifest_path),
+                "dataset_manifest_hash": self.corpus.manifest_sha256,
+                "corpus_counts": self.corpus.counts(),
+            },
+        )
+        self.split = manifest
         self._validate_split()
         return self.split
 
+    def _verify_written_split(self, manifest: SplitManifest) -> None:
+        """Re-verify a reused split against the current corpus and grouping."""
+
+        from .group_split import SplitError, load_scene_groups, scene_groups_hash
+
+        if manifest.dataset_manifest_hash != self.corpus.manifest_sha256:
+            raise SplitError(
+                "split_manifest.json was drawn from a different corpus manifest "
+                f"({manifest.dataset_manifest_hash!r} != {self.corpus.manifest_sha256!r}); "
+                "rebuild the split with --force or use a new output directory"
+            )
+        scene_groups_path = self._absolute(self.config.scene_groups)
+        if not scene_groups_path.is_file():
+            raise SplitError(f"scene_groups file not found: {scene_groups_path}")
+        scene_groups = load_scene_groups(scene_groups_path)
+        expected_hash = scene_groups_hash(scene_groups)
+        if manifest.scene_groups_hash and manifest.scene_groups_hash != expected_hash:
+            raise SplitError(
+                "scene_groups mapping changed since split_manifest.json was written "
+                f"({manifest.scene_groups_hash!r} != {expected_hash!r})"
+            )
+        counts = self.corpus.counts()
+        if manifest.corpus_counts and dict(manifest.corpus_counts) != dict(counts):
+            raise SplitError(
+                "corpus counts changed since split_manifest.json was written: "
+                f"{manifest.corpus_counts} != {counts}"
+            )
+        # Every corpus instance must be accounted for: either assigned to one
+        # split, evaluation-only (empty) or excluded.
+        assigned = set(manifest.assignment)
+        evaluation_only = set(manifest.evaluation_only)
+        excluded = set(manifest.excluded)
+        known = set(self.corpus.instance_ids())
+        missing = sorted(known - (assigned | evaluation_only | excluded))
+        if missing:
+            raise SplitError(
+                f"split manifest omits corpus instances: {missing[:5]}"
+            )
+        outside = sorted((assigned | evaluation_only | excluded) - known)
+        if outside:
+            raise SplitError(
+                f"split manifest lists instances absent from the corpus: {outside[:5]}"
+            )
+        for instance_id in sorted(assigned):
+            if instance_id not in scene_groups:
+                raise SplitError(
+                    f"split assignment {instance_id!r} is absent from scene_groups"
+                )
+        # No scene group may straddle two splits.
+        by_group: Dict[str, set] = {}
+        for instance_id, side in manifest.assignment.items():
+            group_id = scene_groups[instance_id]
+            by_group.setdefault(group_id, set()).add(str(side))
+        for group_id, sides in sorted(by_group.items()):
+            if len(sides) != 1:
+                raise SplitError(
+                    f"scene group {group_id!r} appears on multiple sides: {sorted(sides)}"
+                )
+        expected_eval = sorted(
+            i for i, item in self.corpus.instances.items() if item.empty
+        )
+        if sorted(evaluation_only) != expected_eval:
+            raise SplitError(
+                f"evaluation_only disagrees with the corpus empty instances: "
+                f"{sorted(evaluation_only)} != {expected_eval}"
+            )
+        expected_excluded = sorted(
+            i for i, item in self.corpus.instances.items() if item.excluded
+        )
+        if sorted(excluded) != expected_excluded:
+            raise SplitError(
+                f"split excluded differs from the corpus exclusions: "
+                f"{sorted(excluded)} != {expected_excluded}"
+            )
+
     def _validate_split(self) -> None:
         assert self.split is not None
+        from .group_split import SplitError
+
         known = set(self.corpus.instance_ids())
         assigned = set(self.split.assignment)
         stray = sorted(assigned - known)
@@ -301,6 +395,23 @@ class Trainer:
                 "the split contains empty instances that must be evaluation-only: "
                 f"{sorted(empty_assigned)[:5]}"
             )
+        excluded_assigned = {
+            instance_id
+            for instance_id in assigned
+            if self.corpus.instances[instance_id].excluded
+        }
+        if excluded_assigned:
+            raise ValueError(
+                "the split contains excluded instances: "
+                f"{sorted(excluded_assigned)[:5]}"
+            )
+        # No group may cross splits, checked on the in-memory manifest.
+        for group_id, ids in self.split.groups.items():
+            sides = {str(self.split.assignment.get(instance_id)) for instance_id in ids}
+            if len(sides) > 1:
+                raise SplitError(
+                    f"group {group_id} leaked across splits: {sorted(sides)}"
+                )
         for split in ("train", "val", "test"):
             if not self.split.instances(split):
                 raise ValueError(f"split {split!r} is empty; a comparison needs instances")
@@ -362,6 +473,7 @@ class Trainer:
             "cost_sq": 0.0,
             "cost_n": 0,
             "entropy": 0.0,
+            "entropy_n": 0,
             "gradient_norm": 0.0,
             "parameter_change": 0.0,
             "low_diversity": 0,
@@ -380,6 +492,10 @@ class Trainer:
             "turn": 0.0,
             "contact": 0.0,
             "initial": 0.0,
+            "internal": 0.0,
+            "transition": 0.0,
+            "component_samples": 0,
+            "component_available": False,
             "coverage_min": 1.0,
             "coverage_groups": 0,
             "action_counts": {},
@@ -388,9 +504,7 @@ class Trainer:
 
         for batch_start in range(0, len(order), config.batch_size):
             batch = order[batch_start : batch_start + config.batch_size]
-            losses: List[torch.Tensor] = []
-            entropies: List[torch.Tensor] = []
-            advantages_all: List[float] = []
+            entropy_entries: List[Tuple[torch.Tensor, Optional[torch.Tensor], Optional[torch.Tensor]]] = []
             for offset, instance_id in enumerate(batch):
                 problem = self.corpus.load_planning_input(instance_id)
                 seed = config.random_seed + epoch * 1009 + batch_start + offset
@@ -411,9 +525,6 @@ class Trainer:
                     prepare_seconds=prepare_seconds,
                     return_grad=True,
                 )
-                # One backward graph is kept per sample's log-probability; the
-                # shared static encoding is inside each sample graph through the
-                # adapter.  Advantages are computed per instance group.
                 group_ok = [sample.legal for sample in group.samples]
                 costs = [sample.cost_s for sample in group.samples]
                 advantages = group_advantages(costs, group_ok)
@@ -444,11 +555,16 @@ class Trainer:
                         totals["duplicate_groups"] += 1
                     for sample in legal_samples:
                         breakdown = sample.breakdown or {}
-                        totals["sweep"] += float(breakdown.get("sweep_s", 0.0) or 0.0)
-                        totals["transfer"] += float(breakdown.get("transfer_s", 0.0) or 0.0)
-                        totals["turn"] += float(breakdown.get("turn_s", 0.0) or 0.0)
-                        totals["contact"] += float(breakdown.get("contact_switch_s", 0.0) or 0.0)
-                        totals["initial"] += float(breakdown.get("initial_transition_s", 0.0) or 0.0)
+                        if breakdown:
+                            totals["internal"] += float(
+                                breakdown.get("internal_execution_s", 0.0) or 0.0
+                            )
+                            totals["transition"] += float(
+                                breakdown.get("transition_s", 0.0) or 0.0
+                            )
+                            totals["initial"] += float(
+                                breakdown.get("initial_transition_s", 0.0) or 0.0
+                            )
                         coverage = sample.coverage_status or {}
                         fractions = [
                             float(item.get("coverage_fraction", 0.0))
@@ -457,34 +573,76 @@ class Trainer:
                         if fractions:
                             totals["coverage_min"] = min(totals["coverage_min"], min(fractions))
                         totals["coverage_groups"] += 1
+                    # Physical cost components come from the real trajectory
+                    # rules (cost_components API), never from invented keys.
+                    task_set = self.corpus.load_task_set(instance_id)
+                    cost_model = self.corpus.cost_model(instance_id)
+                    computed = 0
+                    for sample in legal_samples:
+                        if sample.result is None:
+                            continue
+                        try:
+                            parts = cost_components(task_set, sample.result, cost_model)
+                        except Exception:
+                            continue
+                        totals["sweep"] += float(parts["sweep_s"])
+                        totals["transfer"] += float(parts["transfer_s"])
+                        totals["turn"] += float(parts["turn_s"])
+                        totals["contact"] += float(parts["contact_switch_s"])
+                        computed += 1
+                    if computed:
+                        totals["component_samples"] += computed
+                        totals["component_available"] = True
+
+                # Every legal sample contributes its entropy term, including
+                # zero-variance groups and A=0 samples.  Only non-zero
+                # advantages contribute the policy-gradient term.  Illegal
+                # samples enter neither term.
+                usable_indices = set()
                 if not advantages.is_usable:
                     totals["low_diversity"] += 1
-                    continue
-                usable = [
-                    index for index, value in enumerate(advantages.advantages) if value != 0.0
-                ]
-                if not usable:
-                    totals["low_diversity"] += 1
-                    continue
-                totals["usable_groups"] += 1
-                for index in usable:
-                    sample = group.samples[index]
+                else:
+                    usable_indices = {
+                        index
+                        for index, value in enumerate(advantages.advantages)
+                        if value != 0.0
+                    }
+                    if not usable_indices:
+                        totals["low_diversity"] += 1
+                    else:
+                        totals["usable_groups"] += 1
+                for index, sample in enumerate(group.samples):
                     if not sample.legal:
                         continue
-                    # Recompute the sample log-probability through a fresh graph?
-                    # No: the sampler keeps the exact sampled tensor when grad=True.
-                    losses.append(sample.log_probability)
-                    entropies.append(sample.mean_entropy)
-                    advantages_all.append(float(advantages.advantages[index]))
-                totals["entropy"] += float(
-                    torch.stack(
-                        [group.samples[i].mean_entropy for i in usable]
-                    ).mean().detach()
-                )
-                totals["entropy_groups"] += 1
+                    advantage = (
+                        float(advantages.advantages[index])
+                        if index in usable_indices
+                        else 0.0
+                    )
+                    entropy_entries.append(
+                        (
+                            sample.log_probability if index in usable_indices else None,
+                            sample.mean_entropy,
+                            torch.tensor(advantage) if index in usable_indices else None,
+                        )
+                    )
 
-            if not losses:
+            if not entropy_entries:
                 continue
+            # Every entry has a mean entropy; policy samples carry their real
+            # log-probability and advantage, entropy-only samples get a zero
+            # log-probability tensor detached from the graph and A=0, so the
+            # policy-gradient term vanishes for them while their entropy stays.
+            zero_logp = torch.zeros(
+                (), dtype=entropy_entries[0][1].dtype, device=entropy_entries[0][1].device
+            )
+            losses = []
+            entropies = []
+            advantages_all = []
+            for logp, entropy, advantage in entropy_entries:
+                losses.append(zero_logp if logp is None else logp)
+                entropies.append(entropy)
+                advantages_all.append(0.0 if advantage is None else float(advantage))
             metrics: StepMetrics = apply_group_update(
                 self.policy,
                 self.optimizer,
@@ -506,6 +664,8 @@ class Trainer:
             totals["parameter_change"] = max(
                 totals["parameter_change"], metrics.adapter_parameter_change
             )
+            totals["entropy"] += metrics.entropy_mean
+            totals["entropy_n"] += 1
 
         gradients_nonzero = sum(
             1
@@ -515,19 +675,28 @@ class Trainer:
             and float(parameter.grad.detach().abs().max()) > 0.0
         )
         totals["gradients_nonzero"] = gradients_nonzero
-        groups = max(1, totals["groups"])
         cost_n = max(1, totals["cost_n"])
         mean_cost = totals["cost"] / cost_n
         variance = max(0.0, totals["cost_sq"] / cost_n - mean_cost * mean_cost)
         steps = max(1, totals["steps"])
-        legal_count = max(1, totals["legal"])
+        component_n = totals["component_samples"]
+        if component_n:
+            mean_sweep = totals["sweep"] / component_n
+            mean_transfer = totals["transfer"] / component_n
+            mean_turn = totals["turn"] / component_n
+            mean_contact = totals["contact"] / component_n
+        else:
+            mean_sweep = mean_transfer = mean_turn = mean_contact = float("nan")
+        mean_initial = totals["initial"] / cost_n if totals["cost_n"] else float("nan")
+        mean_internal = totals["internal"] / cost_n if totals["cost_n"] else float("nan")
+        mean_transition = totals["transition"] / cost_n if totals["cost_n"] else float("nan")
         return EpochRecord(
             epoch=epoch,
             train_cost=mean_cost,
             train_cost_std=math.sqrt(variance),
             entropy=(
-                totals["entropy"] / totals["entropy_groups"]
-                if totals["entropy_groups"]
+                totals["entropy"] / totals["entropy_n"]
+                if totals["entropy_n"]
                 else float("nan")
             ),
             gradient_norm=totals["gradient_norm"] / steps,
@@ -548,11 +717,13 @@ class Trainer:
             mean_duplicate_fraction=(
                 totals["duplicate_fraction"] / max(1, totals["duplicate_groups"])
             ),
-            mean_sweep_s=totals["sweep"] / legal_count,
-            mean_transfer_s=totals["transfer"] / legal_count,
-            mean_turn_s=totals["turn"] / legal_count,
-            mean_contact_switch_s=totals["contact"] / legal_count,
-            mean_initial_s=totals["initial"] / legal_count,
+            mean_sweep_s=float(mean_sweep),
+            mean_transfer_s=float(mean_transfer),
+            mean_turn_s=float(mean_turn),
+            mean_contact_switch_s=float(mean_contact),
+            mean_initial_s=float(mean_initial),
+            mean_internal_execution_s=float(mean_internal),
+            mean_transition_s=float(mean_transition),
             mean_coverage_min_fraction=(
                 totals["coverage_min"] if totals["coverage_groups"] else 0.0
             ),
@@ -564,19 +735,77 @@ class Trainer:
 
     def fit(self, *, resume: Optional[Path] = None, smoke: bool = False) -> TrainingResult:
         config = self.config
+        if smoke:
+            # Smoke runs get their own isolated directory and never touch the
+            # formal run's artefacts.
+            self.output_dir = self.output_dir / "smoke"
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        existing = [
+            path.name
+            for path in (
+                self.output_dir / "training_history.csv",
+                self.output_dir / "training_summary.json",
+                self.output_dir / "best_adapter.ckpt",
+                self.output_dir / "last_adapter.ckpt",
+                self.output_dir / "split_manifest.json",
+            )
+            if path.exists()
+        ]
+        if resume is None and existing:
+            raise FileExistsError(
+                f"output directory {self.output_dir} already holds run artefacts "
+                f"{existing}; resume with --resume or choose a new output directory"
+            )
         self._seed_everything(config.random_seed)
+        if resume is not None and smoke and self.output_dir.name == "smoke":
+            pass
         self.prepare_split()
         history_path = self.output_dir / "training_history.csv"
         start_epoch = 0
+        patience = 0
         if resume is not None:
             metadata = load_adapter_checkpoint(resume, self.policy, optimizer=self.optimizer)
+            # Resume must match the same corpus, split and seed identity.
+            if metadata.dataset_manifest_hash != self.corpus.manifest_sha256:
+                raise ValueError(
+                    "checkpoint was trained on a different corpus manifest "
+                    f"({metadata.dataset_manifest_hash!r} != {self.corpus.manifest_sha256!r})"
+                )
+            assert self.split is not None
+            current_split_hash = self.split.semantic_hash()
+            if metadata.split_manifest_hash and metadata.split_manifest_hash != current_split_hash:
+                raise ValueError(
+                    "checkpoint was trained on a different split "
+                    f"({metadata.split_manifest_hash!r} != {current_split_hash!r}); "
+                    "use a new output directory or rebuild the split"
+                )
+            if (
+                metadata.scene_groups_hash
+                and self.split.scene_groups_hash
+                and metadata.scene_groups_hash != self.split.scene_groups_hash
+            ):
+                raise ValueError(
+                    "checkpoint was trained with a different scene_groups mapping "
+                    f"({metadata.scene_groups_hash!r} != {self.split.scene_groups_hash!r})"
+                )
+            trained = dict(metadata.training_config or {})
+            if trained.get("random_seed") is not None and int(trained["random_seed"]) != int(
+                config.random_seed
+            ):
+                raise ValueError(
+                    "checkpoint random_seed differs from the current config: "
+                    f"{trained['random_seed']!r} != {config.random_seed!r}"
+                )
             start_epoch = int(metadata.epoch) + 1
             self._history = read_history(history_path)
-            best = metadata.validation_metrics.get("mean_total_s")
-            if best is not None and math.isfinite(float(best)):
-                self._best_validation = dict(metadata.validation_metrics)
-                self._best_epoch = int(metadata.epoch)
+            # Historical best comes from the persisted best_* fields; an empty
+            # last validation_metrics must never overwrite it.
+            best_metrics = dict(metadata.best_validation_metrics or {})
+            if best_metrics:
+                self._best_validation = best_metrics
+                self._best_epoch = int(metadata.best_epoch)
+                patience = int(metadata.best_patience)
+                self._best_patience = patience
             self._freeze_verified = True
         else:
             write_history(history_path, [])
@@ -585,7 +814,6 @@ class Trainer:
         if smoke:
             train_ids = train_ids[:1]
             validation_ids = validation_ids[:1]
-        patience = 0
         epochs_run = 0
         stopped_early = False
         started = time.perf_counter()
@@ -596,13 +824,8 @@ class Trainer:
             if epoch % max(1, config.validation_every) == 0 or smoke:
                 validation = self.evaluate(validation_ids, split="val")
                 record.validation = validation
-                mean_cost = float(validation["mean_total_s"])
-                if (
-                    not self._best_validation
-                    or mean_cost < float(self._best_validation["mean_total_s"]) - 1e-9
-                ):
-                    self._best_validation = validation
-                    self._best_epoch = epoch
+                improved = self._maybe_update_best(epoch, validation)
+                if improved:
                     self._save_checkpoint(
                         self.output_dir / "best_adapter.ckpt",
                         epoch=epoch,
@@ -611,6 +834,7 @@ class Trainer:
                     patience = 0
                 else:
                     patience += 1
+                self._best_patience = patience
             self._save_checkpoint(
                 self.output_dir / "last_adapter.ckpt",
                 epoch=epoch,
@@ -619,14 +843,15 @@ class Trainer:
             row = record.as_row()
             self._history.append(row)
             append_history_row(history_path, row)
-            print(
-                f"epoch {epoch}: train_cost={row['train_cost']:.3f} "
-                f"val_cost={row['validation_cost']} "
-                f"entropy={row['entropy']:.4f} grad={row['gradient_norm']:.3f} "
-                f"skipped={record.low_diversity_groups}/{record.instances} "
-                f"{row['epoch_seconds']:.1f}s",
-                flush=True,
-            )
+            if epoch % max(1, config.log_every) == 0 or smoke:
+                print(
+                    f"epoch {epoch}: train_cost={row['train_cost']:.3f} "
+                    f"val_cost={row['validation_cost']} "
+                    f"entropy={row['entropy']:.4f} grad={row['gradient_norm']:.3f} "
+                    f"skipped={record.low_diversity_groups}/{record.instances} "
+                    f"{row['epoch_seconds']:.1f}s",
+                    flush=True,
+                )
             if smoke:
                 break
             if patience >= config.early_stopping_patience:
@@ -653,6 +878,35 @@ class Trainer:
             total_seconds=total_seconds,
         )
 
+    def _validation_eligible(self, validation: Dict[str, object]) -> bool:
+        """Only a fully feasible validation run may become the best."""
+
+        illegal = int(validation.get("illegal_instances", 0) or 0)
+        feasibility = float(validation.get("feasibility_rate", 0.0) or 0.0)
+        mean_cost = validation.get("mean_total_s")
+        if illegal > 0 or feasibility != 1.0:
+            return False
+        try:
+            return math.isfinite(float(mean_cost))
+        except (TypeError, ValueError):
+            return False
+
+    def _maybe_update_best(self, epoch: int, validation: Dict[str, object]) -> bool:
+        if not self._validation_eligible(validation):
+            return False
+        mean_cost = float(validation["mean_total_s"])
+        best_cost = None
+        if self._best_validation:
+            try:
+                best_cost = float(self._best_validation.get("mean_total_s"))
+            except (TypeError, ValueError):
+                best_cost = None
+        if best_cost is None or not math.isfinite(best_cost) or mean_cost < best_cost - 1e-9:
+            self._best_validation = dict(validation)
+            self._best_epoch = int(epoch)
+            return True
+        return False
+
     # -- artefacts -----------------------------------------------------------
 
     def _checkpoint_metadata(self, *, epoch: int, metrics: Dict[str, object]) -> CheckpointMetadata:
@@ -664,10 +918,17 @@ class Trainer:
             epoch=int(epoch),
             random_seed=int(self.config.random_seed),
             dataset_manifest_hash=self.corpus.manifest_sha256,
+            split_manifest_hash=self.split.semantic_hash(),
+            scene_groups_hash=self.split.scene_groups_hash,
             code_version=code_version(self.repository_root),
             validation_metrics={
                 key: value for key, value in dict(metrics).items() if key != "rows"
             },
+            best_validation_metrics={
+                key: value for key, value in dict(self._best_validation).items() if key != "rows"
+            },
+            best_epoch=int(self._best_epoch),
+            best_patience=int(self._best_patience),
             action_schema=ACTION_SCHEMA,
             feature_schema=FEATURE_SCHEMA,
             adapter_parameter_count=int(self.policy.adapter_parameter_count()),
@@ -698,11 +959,13 @@ class Trainer:
             "max_epochs": self.config.max_epochs,
             "stopped_early": stopped_early,
             "best_epoch": self._best_epoch,
-            "best_validation": {
-                key: value
-                for key, value in self._best_validation.items()
-                if key != "rows"
-            },
+            "best_validation": json_safe(
+                {
+                    key: value
+                    for key, value in self._best_validation.items()
+                    if key != "rows"
+                }
+            ),
             "total_seconds": total_seconds,
             "seconds_per_epoch": total_seconds / epochs_run if epochs_run else float("nan"),
             "training_config": self.config.as_dict(),
@@ -713,6 +976,9 @@ class Trainer:
             "dataset_manifest_hash": self.corpus.manifest_sha256,
             "split_counts": self.split.counts,
             "split_seed": self.split.seed,
+            "split_manifest_hash": self.split.semantic_hash(),
+            "scene_groups_hash": self.split.scene_groups_hash,
+            "best_patience": int(self._best_patience),
             "evaluation_only": list(self.split.evaluation_only),
             "adapter_parameter_count": int(self.policy.adapter_parameter_count()),
             "frozen_parameter_count": self.guard.parameter_count,

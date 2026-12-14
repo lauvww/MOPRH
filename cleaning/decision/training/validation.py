@@ -127,7 +127,6 @@ def evaluate_instance(
     *,
     split: str,
     seed: int = 0,
-    refine_order: bool = False,
 ) -> InstanceEvaluation:
     """Greedy decode one instance with the one joint rollout, no post-pass."""
 
@@ -192,28 +191,45 @@ def evaluate_instance(
 
 
 def summarise(rows: Sequence[InstanceEvaluation]) -> Dict[str, object]:
-    """Aggregate rows: means, feasibility rate and coverage totals."""
+    """Aggregate rows: means, feasibility rate and coverage totals.
+
+    Illegal instances are counted and their reasons reported, but they are
+    never dropped to obtain a cheaper mean: when any instance is illegal,
+    ``mean_total_s`` is NaN (not the legal-only mean) so a caller comparing
+    model runs cannot prefer a partially infeasible model.  The legal-only
+    mean is still available as ``mean_total_s_legal`` for diagnosis.
+    """
 
     if not rows:
         return {
             "instances": 0,
+            "legal_instances": 0,
+            "illegal_instances": 0,
             "feasibility_rate": 0.0,
             "mean_total_s": float("nan"),
             "median_total_s": float("nan"),
+            "mean_total_s_legal": float("nan"),
             "coverage_min_fraction": 0.0,
             "coverage_shortfall_px_total": 0,
-            "illegal_instances": 0,
+            "illegal_failure_reasons": [],
+            "illegal_instance_ids": [],
+            "failure_reasons": [],
         }
 
     legal = [row for row in rows if row.legal]
-    totals = [row.total_s for row in legal]
+    illegal = [row for row in rows if not row.legal]
+    legal_totals = [row.total_s for row in legal]
+    all_legal = not illegal
+    legal_mean = float(np.mean(legal_totals)) if legal_totals else float("nan")
+    legal_median = float(np.median(legal_totals)) if legal_totals else float("nan")
     return {
         "instances": len(rows),
         "legal_instances": len(legal),
-        "illegal_instances": len(rows) - len(legal),
+        "illegal_instances": len(illegal),
         "feasibility_rate": len(legal) / len(rows),
-        "mean_total_s": float(np.mean(totals)) if totals else float("nan"),
-        "median_total_s": float(np.median(totals)) if totals else float("nan"),
+        "mean_total_s": legal_mean if all_legal else float("nan"),
+        "median_total_s": legal_median if all_legal else float("nan"),
+        "mean_total_s_legal": legal_mean,
         "mean_internal_execution_s": float(np.mean([row.internal_execution_s for row in legal]))
         if legal else float("nan"),
         "mean_transition_s": float(np.mean([row.transition_s for row in legal]))
@@ -231,6 +247,10 @@ def summarise(rows: Sequence[InstanceEvaluation]) -> Dict[str, object]:
         "coverage_shortfall_px_total": int(sum(row.coverage_shortfall_px for row in legal)),
         "unsatisfied_constraints_total": int(sum(row.unsatisfied_constraints for row in legal)),
         "mean_unit_count": float(np.mean([row.unit_count for row in legal])) if legal else 0.0,
+        "illegal_failure_reasons": sorted(
+            {reason for row in illegal for reason in row.failure_reasons}
+        ),
+        "illegal_instance_ids": sorted(row.instance_id for row in illegal),
         "failure_reasons": sorted(
             {reason for row in rows for reason in row.failure_reasons}
         ),

@@ -322,6 +322,7 @@ def materialize_decision_problem(source_problem, result):
                         invalid_reasons=list(unit.geometry_validity.reasons),
                         program_id=str(program.program_id),
                         source_target_ids=tuple(program.source_target_ids),
+                        coverage_target_ids=tuple(program.source_target_ids),
                     )
                 )
         for plan_id in program_plan_ids:

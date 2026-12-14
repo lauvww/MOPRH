@@ -108,3 +108,35 @@ def test_represent_plan_and_adapter_plan_chain(tmp_path):
 
     with pytest.raises(CheckpointCompatibilityError, match="cannot be attached"):
         _decision_model("rrnco", adapter=forged)
+
+
+def test_evaluate_test_output_dir_config_construction_is_valid(tmp_path):
+    """F16: the --evaluate-test --output-dir config construction must not raise."""
+    from cleaning.decision.training.trainer import TrainingConfig, load_training_config
+
+    config = load_training_config(REPO_ROOT / "configs" / "training.yaml")
+    rebuilt = type(config)(**{**config.as_dict(), "output_dir": str(tmp_path / "out")})
+    assert isinstance(rebuilt, TrainingConfig)
+    assert rebuilt.output_dir == str(tmp_path / "out")
+    # The fixed term in main.py keeps the ** unpacking.
+    source = (REPO_ROOT / "main.py").read_text(encoding="utf-8")
+    assert "type(config)({**config.as_dict()" not in source
+
+
+def test_empty_mask_represent_then_plan_succeeds(tmp_path):
+    """F22: a legal zero-target task represents and plans without error."""
+    import numpy as np
+    from PIL import Image
+
+    mask_path = tmp_path / "empty.png"
+    Image.fromarray(np.zeros((64, 64), dtype=np.uint8)).save(mask_path)
+    task_json = tmp_path / "empty_task.json"
+    route_json = tmp_path / "empty_route.json"
+    represented = _run(["represent", "--input", str(mask_path), "--output", str(task_json)])
+    assert represented["targets"] == 0
+    planned = _run(["plan", "--input", str(task_json), "--output", str(route_json)])
+    assert planned["legal"] is True
+    assert planned["selected_units"] == 0
+    payload = json.loads(route_json.read_text(encoding="utf-8"))
+    assert payload["routes"] == []
+    assert payload["execution_order"] == []

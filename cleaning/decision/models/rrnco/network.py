@@ -6,7 +6,7 @@ Parameter groups:
   the pinned checkpoint ``checkpoints/ATSP/epoch_199.ckpt`` (3,379,495 params);
 * **adapter** -- every trainable module:
   ``adapter.static_node_projection``, ``adapter.local_motion_encoder``,
-  ``adapter.gated_fusion``, ``adapter.action_embedding``,
+  ``adapter.gated_fusion``, ``adapter.local_motion_encoder``,
   ``adapter.state_query_projection``, ``adapter.score_projection``,
   ``adapter.cost_weight``.  All are updated by one optimizer.
 
@@ -114,7 +114,6 @@ class MotionAdapter(nn.Module):
             nn.ReLU(),
             nn.Linear(embed_dim, embed_dim),
         )
-        self.action_embedding = nn.Embedding(NUM_ACTION_KINDS, embed_dim)
         self.local_motion_encoder = LocalMotionEncoder(
             dim=embed_dim,
             action_dim=LOCAL_ACTION_DIM,
@@ -172,7 +171,6 @@ class MotionAdapter(nn.Module):
                 if module.bias is not None:
                     module.bias.zero_()
         with torch.no_grad():
-            self.action_embedding.weight.uniform_(-1.0, 1.0, generator=generator)
             self.local_motion_encoder.action_embedding.weight.uniform_(
                 -1.0, 1.0, generator=generator
             )
@@ -274,10 +272,13 @@ class RrncoJointPolicy(nn.Module):
         relation = graph.relation_matrix.to(device)
         features = graph.node_features.to(device)
         if coords.size(0) == 0:
-            raise ValueError(
-                "the static declaration graph has no candidate nodes with poses; the "
-                "encoder needs at least one real node"
-            )
+            # A legal empty task (zero targets) carries no candidate node. The
+            # encoder cannot embed an empty graph, so a sentinel zero node is
+            # used only to keep the tensor shapes valid; rollout checks the
+            # context directly and completes without any policy step.
+            coords = torch.zeros((1, 2), dtype=coords.dtype, device=device)
+            relation = torch.zeros((1, 1), dtype=relation.dtype, device=device)
+            features = torch.zeros((1, features.size(1)), dtype=features.dtype, device=device)
 
         def encode():
             row, col = self.encoder.init_embedding(
@@ -298,13 +299,16 @@ class RrncoJointPolicy(nn.Module):
                 row, col = encode()
         glimpse_key, glimpse_val, logit_key = self.decoder.project_nodes(col)
         node_embeddings = col.squeeze(0)
-        target_global = _pool_target_representations(
-            node_embeddings,
-            graph.node_target_indices,
-            graph.target_ids,
-            problem,
-            device,
-        )
+        if graph.target_ids:
+            target_global = _pool_target_representations(
+                node_embeddings,
+                graph.node_target_indices,
+                graph.target_ids,
+                problem,
+                device,
+            )
+        else:
+            target_global = node_embeddings.new_zeros((0, node_embeddings.size(-1)))
         return EncodedInstance(
             node_embeddings=node_embeddings,
             glimpse_key=glimpse_key,
@@ -420,8 +424,11 @@ class RrncoJointPolicy(nn.Module):
         greedy_counts: Dict[str, int] = {}
         logp_by_kind: Dict[str, float] = {}
         steps = 0
+        if not (float(temperature) > 0.0):
+            raise ValueError(f"sampling temperature must be positive, got {temperature!r}")
         while not context.is_complete():
             logits, actions = self.step_logits(encoded, context)
+            logits = logits / float(temperature)
             log_probs = F.log_softmax(logits, dim=-1)
             probs = log_probs.exp()
             legal_count = int(torch.as_tensor(np_isfinite_mask(logits)).sum().item())
@@ -466,6 +473,18 @@ class RrncoJointPolicy(nn.Module):
                 )
         if context.pending_slots() or context.draft is not None or not context.all_targets_owned():
             raise ValueError("rollout ended before all targets were owned and all mandatory slots ran")
+        # A completed rollout records its single deterministic FINISH action
+        # (log-probability 0, zero entropy, not a random decision step).
+        finish_action = build_finish_action()
+        action_records.append(finish_action.as_dict())
+        if sample:
+            finish_key = finish_action.kind.value
+            sampled_counts[finish_key] = sampled_counts.get(finish_key, 0) + 1
+        else:
+            finish_key = finish_action.kind.value
+            greedy_counts[finish_key] = greedy_counts.get(finish_key, 0) + 1
+        logp_by_kind.setdefault(finish_action.kind.value, 0.0)
+        apply_action(context, finish_action)
         result = {
             "context": context,
             "log_probability": log_probability,
@@ -529,17 +548,10 @@ def _reference_step_cost(problem) -> float:
     return max(float(values[len(values) // 2]), 1e-6)
 
 
-def make_policy_components(
-    architecture: RrncoArchitecture, *, freeze_pretrained: bool
-) -> Tuple[OrderingEncoder, OrderingDecoder, MotionAdapter]:
-    """Factorised constructor used by checkpoint round-trip tests."""
+def build_finish_action():
+    from ...action_space.action_schema import Action, FinishSelection
 
-    encoder = OrderingEncoder(
-        architecture.embed_dim,
-        architecture.hidden,
-        architecture.encoder_layers,
-        architecture.sample_size,
+    return Action(
+        index=0,
+        payload=FinishSelection(choice_id="finish", value="complete"),
     )
-    decoder = OrderingDecoder(architecture.embed_dim, architecture.heads)
-    adapter = MotionAdapter(architecture.embed_dim)
-    return encoder, decoder, adapter

@@ -118,6 +118,54 @@ def instantiate_component(
     )
 
 
+def _assert_declared_component(domain, component) -> None:
+    """Refuse an undeclared parameter record for an original-target scope.
+
+    Merge regions, the contour residual and split parts are derived scopes and
+    are exempt; the original target's whole-region and contour components must
+    use records declared in ``domain.targets[target_id].primitives``.
+    """
+
+    if component.organization == "merge":
+        return
+    if component.decomposition == "contour_residual" and component.part_id == "residual":
+        return
+    target_id = str(component.target_ids[0]) if component.target_ids else ""
+    target = getattr(domain, "targets", {}).get(target_id)
+    if target is None:
+        return
+    if component.decomposition == "contour_residual" and component.part_id == "contour":
+        family = "contour"
+    elif component.decomposition and component.part_id:
+        # Split parts are derived regions; only the primitive family is bound
+        # to the declaration.
+        if component.primitive not in target.primitives:
+            raise ParametricGeometryError(
+                f"primitive {component.primitive!r} is not declared for target {target_id!r}"
+            )
+        return
+    else:
+        family = str(component.primitive)
+    metadata_keys = (
+        "organization",
+        "source_target_ids",
+        "decomposition",
+        "part_id",
+        "scope_key",
+    )
+    candidate_parameters = {
+        key: value
+        for key, value in dict(component.parameters).items()
+        if key not in metadata_keys
+    }
+    declared = target.primitives.get(family, ())
+    if not any(dict(record) == candidate_parameters for record in declared):
+        raise ParametricGeometryError(
+            f"parameter record for primitive {family!r} is not declared in "
+            f"planning_domain.targets[{target_id!r}].primitives"
+        )
+
+
 def remainder_after_coverage(
     region_mask: np.ndarray,
     origin: Tuple[int, int],
@@ -243,6 +291,7 @@ def instantiate_program(
             component_origin = origin_map.get(str(component.target_ids[0]), (0, 0))
             primary_target = str(component.target_ids[0])
         branch_paths = domain.branch_paths(primary_target) if not component.part_id else ()
+        _assert_declared_component(domain, component)
         plan_id = f"{spec.program_id}:{component.component_id}"
         plan = instantiate_component(
             plan_id=plan_id,
@@ -349,6 +398,35 @@ def union_coverages(records: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     return coverage_geometry(union, (x1, y1))
 
 
+def _coverage_reaches_requirement(
+    union: Dict[str, Any],
+    requirement_mask: np.ndarray,
+    requirement_origin: Tuple[int, int],
+) -> bool:
+    """Whether an origin-carrying coverage union covers every requirement px."""
+
+    required = np.asarray(requirement_mask, dtype=bool)
+    total = int(required.sum())
+    if total <= 0:
+        return True
+    union_mask = np.asarray(union["mask"], dtype=bool)
+    if not union_mask.any():
+        return False
+    ux, uy = _origin(union.get("origin_xy", (0, 0)))
+    rx, ry = _origin(requirement_origin)
+    # Project the union crop into the requirement frame.
+    covered = np.zeros(required.shape, dtype=bool)
+    dx = ux - rx
+    dy = uy - ry
+    y1, y2 = max(0, dy), min(required.shape[0], dy + union_mask.shape[0])
+    x1, x2 = max(0, dx), min(required.shape[1], dx + union_mask.shape[1])
+    if y2 > y1 and x2 > x1:
+        covered[y1:y2, x1:x2] = union_mask[
+            y1 - dy : y1 - dy + (y2 - y1), x1 - dx : x1 - dx + (x2 - x1)
+        ]
+    return int(np.logical_and(covered, required).sum()) >= total
+
+
 def _program_union_mask(components: Sequence[ComponentGeometry]) -> Dict[str, Any]:
     """Union footprint of every component in one common frame."""
 
@@ -398,18 +476,74 @@ def shared_probe_cache(domain, tool_profile: ToolProfile) -> "GeometryProbeCache
 class GeometryProbeCache:
     """Read-only cache of deterministic geometry facts per component scope.
 
-    Keyed by ``(scope_key, primitive, canonical parameters)``.  The cache is
+    Keyed by ``(scope_key, primitive, canonical parameters)`` and, whenever a
+    region override is supplied, by the complete region identity
+    ``(scope_key, shape, origin, mask digest, tool profile)``.  The cache is
     per problem (never shared across rollouts' decisions): it caches only what
     the deterministic generators produce from a declared region/params, never
     ownership, directions or order.
+
+    Original-target scopes (the whole target and its declared decomposition
+    parts) obey ``domain.targets[target_id].primitives``: the service exposes
+    only the records the planning domain actually declared.  Derived scopes
+    (merge aligned regions, the contour residual, split parts) are enumerated
+    by their own deterministic rules and never pretend to be an original
+    declaration.
     """
 
     def __init__(self, domain, tool_profile: ToolProfile) -> None:
         self.domain = domain
         self.tool_profile = tool_profile
-        self._components: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        self._tool_key = json.dumps(
+            tool_profile.as_dict(), sort_keys=True, separators=(",", ":")
+        )
+        self._components: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
         self._upper: Dict[Tuple[Any, ...], Optional[Dict[str, Any]]] = {}
         self._records: Dict[Tuple[Any, ...], Dict[str, List[Dict[str, Any]]]] = {}
+
+    def _region_identity(
+        self, prefix: str, mask: np.ndarray, origin: Tuple[int, int]
+    ) -> Tuple[Any, ...]:
+        array = np.ascontiguousarray(np.asarray(mask, dtype=bool))
+        digest = hashlib.sha256(array.tobytes()).hexdigest()
+        return (
+            str(prefix),
+            tuple(int(v) for v in array.shape),
+            (int(origin[0]), int(origin[1])),
+            digest,
+            self._tool_key,
+        )
+
+    def _target_declared(self, target_id: str) -> Dict[str, List[Dict[str, Any]]]:
+        target = self.domain.targets.get(str(target_id))
+        if target is None:
+            return {}
+        return {
+            str(family): [dict(record) for record in (records or ())]
+            for family, records in target.primitives.items()
+        }
+
+    def _is_original_scope(
+        self,
+        scope_key: str,
+        target_id: str,
+        decomposition: str,
+        part_id: str,
+        region_override,
+    ) -> bool:
+        if region_override is not None:
+            return False
+        if str(scope_key).startswith("merge:"):
+            return False
+        if decomposition == "contour_residual" and part_id == "residual":
+            return False
+        if decomposition == "contour_residual" and part_id == "contour":
+            return True
+        if decomposition and part_id:
+            # Split parts are derived regions: they obey the declared primitive
+            # families of their original target but are re-enumerated on the part.
+            return False
+        return str(target_id) in self.domain.targets
 
     @staticmethod
     def _param_key(primitive: str, parameters: Dict[str, Any]) -> str:
@@ -454,13 +588,24 @@ class GeometryProbeCache:
     ) -> Dict[str, Any]:
         """Instantiate once (probe id) and return feasibility + tight coverage."""
 
-        key = (str(scope_key), str(primitive), self._param_key(primitive, parameters))
-        override_key = ""
+        override_identity: Optional[Tuple[Any, ...]] = None
         if region_override is not None:
-            override_key = hashlib.sha1(
-                np.ascontiguousarray(region_override[0], dtype=np.uint8).tobytes()
-            ).hexdigest()[:10]
-            key = (f"{scope_key}#{override_key}", str(primitive), key[2])
+            override_identity = self._region_identity(
+                scope_key, region_override[0], tuple(region_override[1])
+            )
+            key = (
+                override_identity,
+                str(primitive),
+                self._param_key(primitive, parameters),
+            )
+        else:
+            key = (
+                str(scope_key),
+                str(decomposition),
+                str(part_id),
+                str(primitive),
+                self._param_key(primitive, parameters),
+            )
         cached = self._components.get(key)
         if cached is not None:
             return cached
@@ -472,7 +617,43 @@ class GeometryProbeCache:
             mask, origin, branch_paths, source_ids = self._scope_inputs(
                 scope_key, tuple(target_ids or (target_id,)), decomposition, part_id
             )
-        probe_plan_id = f"probe:{scope_key}:{primitive}:{hashlib.sha1(key[2].encode()).hexdigest()[:8]}"
+        # Original-target scopes accept only parameters the planning domain
+        # declared; anything else is an explicit refusal, never a silent plan.
+        if self._is_original_scope(
+            scope_key, target_id, decomposition, part_id, region_override
+        ):
+            metadata_keys = (
+                "organization",
+                "source_target_ids",
+                "decomposition",
+                "part_id",
+                "scope_key",
+            )
+            candidate_parameters = {
+                key: value for key, value in dict(parameters).items() if key not in metadata_keys
+            }
+            declared_family = self._target_declared(str(target_id)).get(str(primitive), ())
+            if not any(dict(record) == candidate_parameters for record in declared_family):
+                result = {
+                    "feasible": False,
+                    "reason": (
+                        f"parameter record for primitive {primitive!r} is not declared "
+                        f"in planning_domain.targets[{target_id!r}].primitives"
+                    ),
+                    "coverage": None,
+                    "coverage_px": 0,
+                    "plan": None,
+                    "parameters": dict(parameters),
+                    "primitive": str(primitive),
+                    "scope_key": str(scope_key),
+                    "target_id": str(target_id),
+                }
+                self._components[key] = result
+                return result
+        probe_plan_id = (
+            f"probe:{scope_key}:{primitive}:"
+            f"{hashlib.sha1(self._param_key(primitive, parameters).encode()).hexdigest()[:8]}"
+        )
         try:
             component = instantiate_component(
                 plan_id=probe_plan_id,
@@ -558,30 +739,49 @@ class GeometryProbeCache:
         part_id: str = "",
         region_override: Optional[Tuple[np.ndarray, Tuple[int, int]]] = None,
         requirement_mask: Optional[np.ndarray] = None,
+        requirement_origin: Optional[Tuple[int, int]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Union of probed feasible parameter coverages for one scope.
 
         Used only as an optimistic upper bound while a component is pending and
         stops probing as soon as the requirement is reached (or all records have
         been tried).  It is never treated as an achievable choice itself.
+
+        The requirement comparison is origin-aligned: the union coverage keeps
+        its own crop origin and is projected into the requirement's frame
+        before the covered pixel count is compared with the requirement mask.
         """
 
-        override_key = ""
+        region_identity: Tuple[Any, ...] = ()
         if region_override is not None:
-            override_key = hashlib.sha1(
-                np.ascontiguousarray(region_override[0], dtype=np.uint8).tobytes()
-            ).hexdigest()[:10]
+            region_identity = self._region_identity(
+                scope_key, region_override[0], tuple(region_override[1])
+            )
+        requirement_identity: Tuple[Any, ...] = ()
+        if requirement_mask is not None:
+            required = np.ascontiguousarray(
+                np.asarray(requirement_mask, dtype=bool)
+            )
+            origin = (0, 0) if requirement_origin is None else tuple(
+                int(v) for v in requirement_origin
+            )
+            requirement_identity = (
+                tuple(int(v) for v in required.shape),
+                (int(origin[0]), int(origin[1])),
+                hashlib.sha256(required.tobytes()).hexdigest(),
+            )
+            requirement_mask = required
         key = (
             str(scope_key),
             str(target_id),
             str(decomposition),
             str(part_id),
-            override_key,
+            region_identity,
+            requirement_identity,
             "upper",
         )
-        cached = self._upper.get(key)
-        if key in self._upper and cached is not None:
-            return cached
+        if key in self._upper:
+            return self._upper[key]
         coverages = []
         for family, parameters, probe in self.iter_feasible_records(
             scope_key,
@@ -595,11 +795,11 @@ class GeometryProbeCache:
                 coverages.append(probe["coverage"])
                 if requirement_mask is not None:
                     union = union_coverages(coverages)
-                    umask = np.asarray(union["mask"], dtype=bool)
-                    # Check any requirement reached so far.
-                    reached = int(
-                        np.logical_and(umask, requirement_mask).sum()
-                    ) >= int(requirement_mask.sum())
+                    reached = _coverage_reaches_requirement(
+                        union,
+                        requirement_mask,
+                        (0, 0) if requirement_origin is None else requirement_origin,
+                    )
                     if reached:
                         break
         result = union_coverages(coverages) if coverages else None
@@ -617,23 +817,44 @@ class GeometryProbeCache:
         region_override: Optional[Tuple[np.ndarray, Tuple[int, int]]] = None,
         primitives: Optional[Sequence[str]] = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
-        """Feasible parameter records for one scope, grouped by primitive."""
+        """Feasible parameter records for one scope, grouped by primitive.
 
-        cache_key = (str(scope_key), str(target_id), str(decomposition), str(part_id))
+        The original target (whole target and declared decomposition parts)
+        consumes ``planning_domain.targets[target_id].primitives`` verbatim.
+        Derived scopes (merge aligned regions, contour residual, split parts)
+        enumerate their own deterministic records on their derived region and
+        are marked as derived by their scope key.
+        """
+
+        cache_key: Tuple[Any, ...] = (
+            str(scope_key),
+            str(target_id),
+            str(decomposition),
+            str(part_id),
+            self._tool_key,
+        )
         if region_override is not None:
-            digest = hashlib.sha1(
-                np.ascontiguousarray(region_override[0], dtype=np.uint8).tobytes()
-            ).hexdigest()[:10]
-            cache_key = (*cache_key, digest)
+            cache_key = (
+                *cache_key,
+                self._region_identity(
+                    scope_key, region_override[0], tuple(region_override[1])
+                ),
+            )
+        wanted_filter = None if primitives is None else tuple(str(p) for p in primitives)
+        if wanted_filter is not None:
+            cache_key = (*cache_key, wanted_filter)
         cached = self._records.get(cache_key)
         if cached is not None:
-            return cached
+            return {key: [dict(item) for item in value] for key, value in cached.items()}
+
         if region_override is not None:
             mask, origin = region_override[0], tuple(region_override[1])
             branch_paths: Tuple[Any, ...] = ()
+            declared_families: Optional[Tuple[str, ...]] = None
         elif str(scope_key).startswith("merge:"):
             region = self.domain.merge_inputs(str(scope_key))
             mask, origin, branch_paths = region["mask"], tuple(region["origin_xy"]), ()
+            declared_families = None
         elif decomposition == "contour_residual" and part_id == "contour":
             target = self.domain.targets[str(target_id)]
             mask, origin, branch_paths = (
@@ -641,6 +862,17 @@ class GeometryProbeCache:
                 tuple(target.origin_xy),
                 (),
             )
+            declared = self._target_declared(str(target_id))
+            families = list(primitives) if primitives is not None else ["contour"]
+            records = {}
+            for family in families:
+                entries = declared.get(str(family), ())
+                if entries:
+                    records[str(family)] = [dict(item) for item in entries]
+            self._records[cache_key] = {
+                key: [dict(item) for item in value] for key, value in records.items()
+            }
+            return {key: [dict(item) for item in value] for key, value in records.items()}
         elif decomposition and part_id:
             region = self.domain.region_for(str(target_id), decomposition, part_id)
             mask, origin, branch_paths = (
@@ -648,41 +880,72 @@ class GeometryProbeCache:
                 tuple(region["origin_xy"]),
                 (),
             )
+            target = self.domain.targets.get(str(target_id))
+            declared_families = (
+                tuple(sorted(target.primitives))
+                if target is not None
+                else None
+            )
         else:
             target = self.domain.targets[str(target_id)]
             mask, origin, branch_paths = (
                 self.domain.region_mask(str(target_id)),
                 tuple(target.origin_xy),
-                self.domain.branch_paths(str(target_id)),
+                (),
             )
+            declared_families = tuple(sorted(target.primitives))
+            # Original target: use the declared records directly, never
+            # re-enumerate.  This is the single authoritative domain.
+            declared = self._target_declared(str(target_id))
+            families = (
+                list(primitives)
+                if primitives is not None
+                else sorted(declared)
+            )
+            records: Dict[str, List[Dict[str, Any]]] = {}
+            for family in families:
+                entries = declared.get(str(family), ())
+                if entries:
+                    records[str(family)] = [dict(item) for item in entries]
+            self._records[cache_key] = {
+                key: [dict(item) for item in value] for key, value in records.items()
+            }
+            return {key: [dict(item) for item in value] for key, value in records.items()}
+
+        default_families = ["area", "branch", "contour"]
         wanted = (
             list(primitives)
             if primitives is not None
-            else ["area", "branch", "contour"]
+            else (
+                [family for family in default_families if family in declared_families]
+                if declared_families is not None
+                else default_families
+            )
         )
-        records: Dict[str, List[Dict[str, Any]]] = {}
+        records = {}
         for primitive in wanted:
+            if declared_families is not None and primitive not in declared_families:
+                continue
             if primitive == "area":
                 from .area import area_parameter_records
 
-                declared, _refused = area_parameter_records(mask, self.tool_profile)
+                declared_records, _refused = area_parameter_records(mask, self.tool_profile)
             elif primitive == "branch":
                 from .branch import branch_parameter_records
 
-                declared, _refused = branch_parameter_records(branch_paths)
+                declared_records, _refused = branch_parameter_records(branch_paths)
             elif primitive == "contour":
                 from .contour import contour_parameter_records
 
-                declared, _refused = contour_parameter_records(mask)
+                declared_records, _refused = contour_parameter_records(mask)
             else:
                 raise ParametricGeometryError(f"unknown primitive {primitive!r}")
-            if declared:
-                # Declared records only; full instantiation feasibility is
-                # probed lazily (and cached) when an action actually reaches
-                # this primitive/record.
-                records[primitive] = [dict(params) for params in declared]
-        self._records[cache_key] = {key: list(value) for key, value in records.items()}
-        return {key: list(value) for key, value in records.items()}
+            if declared_records:
+                records[primitive] = [dict(params) for params in declared_records]
+        self._records[cache_key] = {
+            key: [dict(item) for item in value] for key, value in records.items()
+        }
+        return {key: [dict(item) for item in value] for key, value in records.items()}
 
 
 
@@ -700,18 +963,30 @@ def rebuild_program(reference: Dict[str, Any], domain, tool_profile: ToolProfile
         ProgramSpec,
     )
 
-    components = [
-        ComponentSpec(
-            component_id=str(item["component_id"]),
-            organization=str(item.get("organization", "whole")),
-            target_ids=tuple(str(t) for t in item["source_target_ids"]),
-            primitive=str(item["primitive"]),
-            parameters=dict(item["parameters"]),
-            decomposition=str(item.get("decomposition", "")),
-            part_id=str(item.get("part_id", "")),
+    metadata_keys = (
+        "organization",
+        "source_target_ids",
+        "decomposition",
+        "part_id",
+        "scope_key",
+    )
+    components = []
+    for item in reference.get("components", []):
+        raw_parameters = dict(item["parameters"])
+        parameters = {
+            key: value for key, value in raw_parameters.items() if key not in metadata_keys
+        }
+        components.append(
+            ComponentSpec(
+                component_id=str(item["component_id"]),
+                organization=str(item.get("organization", "whole")),
+                target_ids=tuple(str(t) for t in item["source_target_ids"]),
+                primitive=str(item["primitive"]),
+                parameters=parameters,
+                decomposition=str(item.get("decomposition", "")),
+                part_id=str(item.get("part_id", "")),
+            )
         )
-        for item in reference.get("components", [])
-    ]
     spec = ProgramSpec(
         program_id=str(reference["program_id"]),
         organization=str(reference.get("organization", "whole")),
@@ -720,20 +995,3 @@ def rebuild_program(reference: Dict[str, Any], domain, tool_profile: ToolProfile
         components=tuple(components),
     )
     return instantiate_program(spec, domain, tool_profile)
-
-
-def program_parameters_from_reference(reference: Dict[str, Any]) -> Dict[str, Any]:
-    """Backward-compatible view: the parameter record of the whole program."""
-
-    return {
-        "program_id": str(reference.get("program_id", "")),
-        "organization": str(reference.get("organization", "")),
-        "components": [
-            {
-                "component_id": str(item["component_id"]),
-                "primitive": str(item["primitive"]),
-                "parameters": dict(item["parameters"]),
-            }
-            for item in reference.get("components", [])
-        ],
-    }

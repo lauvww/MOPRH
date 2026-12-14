@@ -277,3 +277,41 @@ def test_assembly_does_not_touch_the_contract(solved):
         ensure_ascii=False,
     )
     assert snapshot == after
+
+
+def test_export_persists_joint_decision_record_and_rebuilds_program(solved):
+    """F20: program specs, geometry parameters and action audit round-trip as JSON."""
+    from cleaning.primitives.parametric import ToolProfile
+    from cleaning.primitives.parametric.program import rebuild_program
+
+    task_set, problem, result = solved
+    payload = export_trajectory(task_set, result, cost_model=MODEL)
+    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+    reloaded = json.loads(text)
+    record = reloaded["decision_record"]
+    assert record["schema_version"] == "cleaning-decision-record/1.0"
+    assert len(record["motion_programs"]) == len(result.motion_programs)
+    assert record["motion_programs"][0]["program_id"] == result.motion_programs[0].program_id
+    assert record["geometry_parameters"]
+    assert record["generated_geometry_reference"]
+    assert record["action_sequence_audit"]
+    assert record["executed_slots"] == list(result.executed_slots)
+    # Rebuild one program from the persisted reference and compare geometry.
+    domain = problem.planning_domain
+    tool = ToolProfile.from_dict(
+        {
+            "radius_px": float(task_set.tool_profile["effective_coverage_diameter_px"]) / 2.0,
+            "spacing_px": float(task_set.tool_profile["route_spacing_px"]),
+            "turn_threshold_deg": float(task_set.tool_profile.get("turn_threshold_deg", 30.0)),
+        }
+    )
+    program_id = next(iter(record["generated_geometry_reference"]))
+    rebuilt = rebuild_program(record["generated_geometry_reference"][program_id], domain, tool)
+    original = result.generated_plans[program_id]
+    assert rebuilt.plan_ids == original.plan_ids
+    for first, second in zip(original.components, rebuilt.components):
+        assert first.plan.motion_units[0].geometry == second.plan.motion_units[0].geometry
+    # The action audit records the deterministic finish action (C05) and never NaN.
+    kinds = [item.get("payload", {}).get("kind") for item in record["action_sequence_audit"]]
+    assert "finish" in kinds
+    assert "NaN" not in text

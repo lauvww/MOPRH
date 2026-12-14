@@ -10,12 +10,14 @@ Two things are encoded, and they are different facts:
   problem's step reference.  The query enters the decoder as a residual added
   to the frozen decoder's context embedding (never as one scalar added to every
   logit).
-* **per-action local facts** -- for each candidate action, the geometric facts
-  of the action itself (primitive, axis/layout/contour/branch parameters,
-  component scope, entry/exit, heading, length, turns, coverage increment,
-  duplicate coverage, pending work) and its relation edges (same
-  program/component/slot, same pass adjacent fragment, real directed transition,
-  endpoint distance and angle, footprint overlap, target adjacency).
+* **per-action local facts** -- for each candidate action, the complete
+  discrete choice that defines it (organisation kind / decomposition parts /
+  merge target set and adjacency facts, every discrete geometry field of the
+  chosen primitive, and the real plan facts returned by the geometry probe:
+  entry/exit pose, heading, sweep length, turns, coverage increment and
+  duplicate coverage) plus its relation edges (same program/component/slot,
+  same pass adjacent fragment, real directed transition, endpoint distance and
+  angle, footprint overlap, target adjacency).
 
 None of this is cached across optimizer steps; the numbers are recomputed from
 the context (which only advances through ``apply_action``).
@@ -24,18 +26,88 @@ the context (which only advances through ``apply_action``).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-import torch
 
 from ...contracts.geometry import coverage_mask, coverage_origin
 
 STATE_QUERY_DIM = 24
-LOCAL_ACTION_DIM = 16
 LOCAL_RELATION_DIM = 8
 LOCAL_MOTION_EMBED_DIM = 128
+
+#: Named local-action columns.  Each discrete field has its own dedicated
+#: column (or one-hot block); mutually exclusive values are never summed into a
+#: single scalar.
+_LOCAL_ACTION_NAMES: Tuple[str, ...] = (
+    # -- action kind (5) --
+    "kind_organization",
+    "kind_primitive",
+    "kind_geometry",
+    "kind_next_unit",
+    "kind_finish",
+    # -- primitive family (3) --
+    "primitive_area",
+    "primitive_contour",
+    "primitive_branch",
+    # -- organisation choice (7) --
+    "organization_whole",
+    "organization_decomposition",
+    "organization_merge",
+    "decomposition_contour_residual",
+    "decomposition_split_by_constriction",
+    "decomposition_split_by_concavity",
+    "decomposition_part_count_norm",
+    # -- source target set / merge facts (5) --
+    "source_target_count_norm",
+    "merge_gap_norm",
+    "merge_min_pair_gap_norm",
+    "merge_max_pair_gap_norm",
+    "merge_adjacency_pair_count_norm",
+    # -- area discrete parameters (8) --
+    "area_axis_sin",
+    "area_axis_cos",
+    "area_start_side_high",
+    "area_travel_direction_reverse",
+    "area_strip_order_serpentine",
+    "area_strip_order_boustrophedon",
+    "area_strip_order_longest_first",
+    "area_axis_key_index_norm",
+    # -- contour discrete parameters (6) --
+    "contour_start_index_norm",
+    "contour_orientation_as_found",
+    "contour_orientation_ccw",
+    "contour_orientation_cw",
+    "contour_start_vertex_offset_norm",
+    "contour_loop_order_smallest_first",
+    # -- branch discrete parameters (5) --
+    "branch_start_index_norm",
+    "branch_order_direction_reverse",
+    "branch_order_direction_forward",
+    "branch_start_end_tail",
+    "branch_start_end_head",
+    # -- real plan geometry facts from the probe (15) --
+    "plan_entry_x_norm",
+    "plan_entry_y_norm",
+    "plan_entry_heading_sin",
+    "plan_entry_heading_cos",
+    "plan_exit_x_norm",
+    "plan_exit_y_norm",
+    "plan_exit_heading_sin",
+    "plan_exit_heading_cos",
+    "plan_sweep_length_norm",
+    "plan_turn_count_log",
+    "plan_transfer_length_norm",
+    "plan_coverage_increment",
+    "plan_duplicate_coverage",
+    "plan_coverage_fraction",
+    "plan_has_geometry",
+)
+_LOCAL_ACTION_INDEX: Dict[str, int] = {
+    name: index for index, name in enumerate(_LOCAL_ACTION_NAMES)
+}
+LOCAL_ACTION_DIM = len(_LOCAL_ACTION_NAMES)
+LOCAL_ACTION_FEATURE_NAMES: Tuple[str, ...] = _LOCAL_ACTION_NAMES
 
 _STATE_QUERY_NAMES: Tuple[str, ...] = (
     "current_x_mm",
@@ -64,25 +136,6 @@ _STATE_QUERY_NAMES: Tuple[str, ...] = (
     "initial_pose_fraction",
 )
 
-_LOCAL_ACTION_NAMES: Tuple[str, ...] = (
-    "kind_organization",
-    "kind_primitive",
-    "kind_geometry",
-    "kind_next_unit",
-    "kind_finish",
-    "is_area",
-    "is_contour",
-    "is_branch",
-    "sweep_length_norm",
-    "turn_count_log",
-    "coverage_increment",
-    "duplicate_coverage",
-    "entry_x_norm",
-    "entry_y_norm",
-    "heading_sin",
-    "heading_cos",
-)
-
 _LOCAL_RELATION_NAMES: Tuple[str, ...] = (
     "same_program",
     "same_component",
@@ -92,6 +145,19 @@ _LOCAL_RELATION_NAMES: Tuple[str, ...] = (
     "endpoint_distance_norm",
     "heading_angle_gap",
     "footprint_overlap",
+)
+
+assert len(_STATE_QUERY_NAMES) == STATE_QUERY_DIM
+assert len(_LOCAL_RELATION_NAMES) == LOCAL_RELATION_DIM
+assert len(_LOCAL_ACTION_NAMES) == LOCAL_ACTION_DIM
+
+_AXIS_KEY_ORDER = (
+    "pca_long",
+    "pca_long_pos30",
+    "pca_long_neg30",
+    "pca_short",
+    "pca_short_pos30",
+    "pca_short_neg30",
 )
 
 
@@ -105,6 +171,18 @@ def _heading_sin_cos(heading: Optional[float]) -> Tuple[float, float]:
     if heading is None:
         return 0.0, 0.0
     return float(math.sin(heading)), float(math.cos(heading))
+
+
+def _log_norm(value: float, scale: float) -> float:
+    return float(math.log1p(max(0.0, float(value))) / math.log1p(max(1.0, float(scale))))
+
+
+def _set(row: np.ndarray, name: str, value: float) -> None:
+    row[_LOCAL_ACTION_INDEX[name]] = float(value)
+
+
+def _action_row() -> np.ndarray:
+    return np.zeros((LOCAL_ACTION_DIM,), dtype=np.float32)
 
 
 def _local_unit_positions(problem) -> Tuple[np.ndarray, float]:
@@ -191,17 +269,269 @@ def encode_state_query(context, *, reference_cost_s: float = 0.0) -> np.ndarray:
     return vector
 
 
+def _node_coverage_effects(context, node, geometry: Optional[Dict[str, Any]] = None):
+    """Coverage increment / duplicate for one footprint against its targets."""
+
+    footprint = node.coverage_geometry if geometry is None else geometry
+    if not isinstance(footprint, dict) or "mask" not in footprint:
+        return 0.0, 0.0
+    target_ids = list(getattr(node, "coverage_target_ids", ()) or ())
+    if not target_ids:
+        target_ids = [str(node.target_id)]
+    total_required = 0
+    total_increment = 0
+    total_overlap = 0
+    for target_id in target_ids:
+        requirement = context.requirements.get(str(target_id))
+        if requirement is None:
+            continue
+        total_required += int(requirement["mask"].sum())
+        covered_now = context.covered_union_for(str(target_id))
+        mask = coverage_mask(footprint)
+        origin = coverage_origin(footprint)
+        ref_origin = requirement["origin_xy"]
+        dx = origin[0] - ref_origin[0]
+        dy = origin[1] - ref_origin[1]
+        h, w = covered_now.shape
+        y1, y2 = max(0, dy), min(h, dy + mask.shape[0])
+        x1, x2 = max(0, dx), min(w, dx + mask.shape[1])
+        if y2 > y1 and x2 > x1:
+            piece = mask[
+                y1 - dy : y1 - dy + (y2 - y1),
+                x1 - dx : x1 - dx + (x2 - x1),
+            ]
+            inside = requirement["mask"][y1:y2, x1:x2]
+            now = covered_now[y1:y2, x1:x2]
+            new_pixels = np.logical_and(piece, np.logical_not(now))
+            overlap_pixels = np.logical_and(piece, now)
+            total_increment += int(np.logical_and(new_pixels, inside).sum())
+            total_overlap += int(np.logical_and(overlap_pixels, inside).sum())
+    denominator = float(max(1, total_required))
+    return (
+        min(1.0, float(total_increment) / denominator),
+        min(1.0, float(total_overlap) / denominator),
+    )
+
+
+def _plan_entry_exit(plan) -> Tuple[Optional[Any], Optional[Any]]:
+    if plan is None:
+        return None, None
+    units = list(getattr(plan, "motion_units", ()) or ())
+    if not units:
+        return None, None
+    forward = sorted(
+        (unit for unit in units if str(getattr(unit, "variant_id", "")) == "forward"),
+        key=lambda unit: int(
+            dict(getattr(unit, "raw_descriptors", {}) or {}).get("pass_index", 0)
+        ),
+    )
+    ordered = forward if forward else units
+    return (
+        getattr(ordered[0], "entry_pose", None),
+        getattr(ordered[-1], "exit_pose", None),
+    )
+
+
+def _encode_organization(row: np.ndarray, context, payload) -> None:
+    organization = str(getattr(payload, "organization", "") or getattr(payload, "value", ""))
+    if not organization:
+        organization = "whole"
+    if organization == "whole":
+        _set(row, "organization_whole", 1.0)
+    elif organization == "decomposition":
+        _set(row, "organization_decomposition", 1.0)
+    elif organization == "merge":
+        _set(row, "organization_merge", 1.0)
+    source_targets: Tuple[str, ...] = tuple(
+        str(item) for item in (getattr(payload, "source_target_ids", ()) or ())
+    )
+    target_id = str(getattr(payload, "target_id", ""))
+    if organization == "merge":
+        merge_id = str(getattr(payload, "merge_id", ""))
+        merge = next(
+            (item for item in context.domain.merges if item.merge_id == merge_id), None
+        )
+        if merge is not None:
+            source_targets = tuple(str(item) for item in merge.target_ids)
+            tool_diameter = max(
+                1.0, 2.0 * float(getattr(context.tool_profile, "radius_px", 1.0))
+            )
+            _set(row, "merge_gap_norm", _norm(float(merge.gap_px), tool_diameter))
+            pair_gaps = [float(pair[2]) for pair in merge.adjacency_pairs]
+            if pair_gaps:
+                _set(row, "merge_min_pair_gap_norm", _norm(min(pair_gaps), tool_diameter))
+                _set(row, "merge_max_pair_gap_norm", _norm(max(pair_gaps), tool_diameter))
+            _set(row, "merge_adjacency_pair_count_norm", _norm(len(pair_gaps), 8.0))
+    elif organization == "decomposition":
+        decomposition_id = str(getattr(payload, "decomposition_id", ""))
+        target = context.domain.targets.get(target_id)
+        if target is not None:
+            record = next(
+                (
+                    item
+                    for item in target.decompositions
+                    if str(item.get("decomposition_id")) == decomposition_id
+                ),
+                None,
+            )
+            if record is not None:
+                mode = str(record.get("mode", decomposition_id))
+                parts = list(record.get("parts", ()) or ())
+                _set(row, "decomposition_part_count_norm", _norm(len(parts), 8.0))
+                if decomposition_id == "contour_residual" or mode == "contour_residual":
+                    _set(row, "decomposition_contour_residual", 1.0)
+                elif mode == "split_by_constriction":
+                    _set(row, "decomposition_split_by_constriction", 1.0)
+                elif mode == "split_by_concavity":
+                    _set(row, "decomposition_split_by_concavity", 1.0)
+        source_targets = (target_id,) if target_id else source_targets
+    elif target_id:
+        source_targets = (target_id,)
+    _set(row, "source_target_count_norm", _norm(len(source_targets), 8.0))
+
+
+def _encode_geometry_parameters(row: np.ndarray, primitive: str, parameters: Dict[str, Any]) -> None:
+    params = dict(parameters or {})
+    if primitive == "area":
+        axis_deg = params.get("sweep_axis_deg")
+        if axis_deg is not None:
+            radians = math.radians(float(axis_deg))
+            _set(row, "area_axis_sin", math.sin(radians))
+            _set(row, "area_axis_cos", math.cos(radians))
+        _set(row, "area_start_side_high", 1.0 if str(params.get("start_side", "low")) == "high" else 0.0)
+        _set(
+            row,
+            "area_travel_direction_reverse",
+            1.0 if str(params.get("travel_direction", "forward")) == "reverse" else 0.0,
+        )
+        strip_order = str(params.get("strip_order", "serpentine"))
+        _set(row, "area_strip_order_serpentine", 1.0 if strip_order == "serpentine" else 0.0)
+        _set(row, "area_strip_order_boustrophedon", 1.0 if strip_order == "boustrophedon" else 0.0)
+        _set(row, "area_strip_order_longest_first", 1.0 if strip_order == "longest_first" else 0.0)
+        key = str(params.get("sweep_axis_key", ""))
+        if key in _AXIS_KEY_ORDER:
+            _set(row, "area_axis_key_index_norm", float(_AXIS_KEY_ORDER.index(key)) / float(len(_AXIS_KEY_ORDER) - 1))
+        elif key:
+            _set(row, "area_axis_key_index_norm", 1.0)
+    elif primitive == "contour":
+        _set(
+            row,
+            "contour_start_index_norm",
+            _log_norm(float(params.get("start_contour_index", 0) or 0), 8.0),
+        )
+        orientation = str(params.get("orientation", "as_found"))
+        _set(row, "contour_orientation_as_found", 1.0 if orientation == "as_found" else 0.0)
+        _set(row, "contour_orientation_ccw", 1.0 if orientation == "ccw" else 0.0)
+        _set(row, "contour_orientation_cw", 1.0 if orientation == "cw" else 0.0)
+        _set(
+            row,
+            "contour_start_vertex_offset_norm",
+            _log_norm(float(params.get("start_vertex_offset", 0) or 0), 512.0),
+        )
+        _set(
+            row,
+            "contour_loop_order_smallest_first",
+            1.0 if str(params.get("loop_order", "largest_first")) == "smallest_first" else 0.0,
+        )
+    elif primitive == "branch":
+        _set(
+            row,
+            "branch_start_index_norm",
+            _log_norm(float(params.get("start_branch_index", 0) or 0), 8.0),
+        )
+        direction = str(params.get("order_direction", "forward"))
+        _set(row, "branch_order_direction_forward", 1.0 if direction == "forward" else 0.0)
+        _set(row, "branch_order_direction_reverse", 1.0 if direction == "reverse" else 0.0)
+        end = str(params.get("start_end", "head"))
+        _set(row, "branch_start_end_head", 1.0 if end == "head" else 0.0)
+        _set(row, "branch_start_end_tail", 1.0 if end == "tail" else 0.0)
+
+
+def _encode_plan_facts(
+    context,
+    row: np.ndarray,
+    plan,
+    *,
+    coverage_geometry_record: Optional[Dict[str, Any]] = None,
+    coverage_target_ids: Sequence[str] = (),
+) -> None:
+    if plan is None:
+        return
+    _set(row, "plan_has_geometry", 1.0)
+    descriptors = dict(getattr(plan, "raw_descriptors", {}) or {})
+    entry_pose, exit_pose = _plan_entry_exit(plan)
+    if entry_pose is not None:
+        _set(row, "plan_entry_x_norm", _norm(float(entry_pose.x), 4096.0))
+        _set(row, "plan_entry_y_norm", _norm(float(entry_pose.y), 4096.0))
+        h_sin, h_cos = _heading_sin_cos(entry_pose.heading_rad)
+        _set(row, "plan_entry_heading_sin", h_sin)
+        _set(row, "plan_entry_heading_cos", h_cos)
+    if exit_pose is not None:
+        _set(row, "plan_exit_x_norm", _norm(float(exit_pose.x), 4096.0))
+        _set(row, "plan_exit_y_norm", _norm(float(exit_pose.y), 4096.0))
+        h_sin, h_cos = _heading_sin_cos(exit_pose.heading_rad)
+        _set(row, "plan_exit_heading_sin", h_sin)
+        _set(row, "plan_exit_heading_cos", h_cos)
+    _set(
+        row,
+        "plan_sweep_length_norm",
+        _norm(float(descriptors.get("sweep_length_px", 0.0) or 0.0), 2000.0),
+    )
+    _set(
+        row,
+        "plan_turn_count_log",
+        math.log1p(max(0, int(descriptors.get("turn_count", 0) or 0))) / math.log1p(64.0),
+    )
+    _set(
+        row,
+        "plan_transfer_length_norm",
+        _norm(float(descriptors.get("transfer_length_px", 0.0) or 0.0), 2000.0),
+    )
+    footprint = coverage_geometry_record
+    if footprint is None:
+        footprint = getattr(plan, "coverage_geometry", None)
+    if isinstance(footprint, dict) and "mask" in footprint:
+        target_ids = list(coverage_target_ids) or []
+        total_required = 0
+        total_covered = 0
+        # Coverage fraction of the plan footprint over its own requirement(s).
+        for target_id in target_ids:
+            requirement = context.requirements.get(str(target_id))
+            if requirement is None:
+                continue
+            required = int(requirement["mask"].sum())
+            total_required += required
+            mask = coverage_mask(footprint)
+            origin = coverage_origin(footprint)
+            ref_origin = requirement["origin_xy"]
+            dx = origin[0] - ref_origin[0]
+            dy = origin[1] - ref_origin[1]
+            h, w = requirement["mask"].shape
+            y1, y2 = max(0, dy), min(h, dy + mask.shape[0])
+            x1, x2 = max(0, dx), min(w, dx + mask.shape[1])
+            if y2 > y1 and x2 > x1:
+                piece = mask[y1 - dy : y1 - dy + (y2 - y1), x1 - dx : x1 - dx + (x2 - x1)]
+                total_covered += int(np.logical_and(piece, requirement["mask"][y1:y2, x1:x2]).sum())
+        if total_required > 0:
+            _set(row, "plan_coverage_fraction", min(1.0, float(total_covered) / float(total_required)))
+
+
 def _action_basic_features(context, action, *, position_scale: float = 1.0) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """Per-action local geometric facts (16 columns) plus a relation descriptor."""
+    """Per-action local facts plus a relation descriptor."""
 
     payload = action.payload
     kind = action.kind
-    row = np.zeros((LOCAL_ACTION_DIM,), dtype=np.float32)
-    row[0] = 1.0 if kind.value == "select_organization" else 0.0
-    row[1] = 1.0 if kind.value == "select_primitive" else 0.0
-    row[2] = 1.0 if kind.value == "select_geometry" else 0.0
-    row[3] = 1.0 if kind.value == "select_next_unit" else 0.0
-    row[4] = 1.0 if kind.value == "finish" else 0.0
+    row = _action_row()
+    if kind.value == "select_organization":
+        _set(row, "kind_organization", 1.0)
+    elif kind.value == "select_primitive":
+        _set(row, "kind_primitive", 1.0)
+    elif kind.value == "select_geometry":
+        _set(row, "kind_geometry", 1.0)
+    elif kind.value == "select_next_unit":
+        _set(row, "kind_next_unit", 1.0)
+    elif kind.value == "finish":
+        _set(row, "kind_finish", 1.0)
     relation = {
         "program_id": "",
         "component_id": "",
@@ -220,55 +550,47 @@ def _action_basic_features(context, action, *, position_scale: float = 1.0) -> T
         if slot is not None:
             node = slot.variants.get(payload.variant_id)
             if node is not None:
-                primitive = str(node.primitive_type)
-                row[5] = 1.0 if primitive == "area" else 0.0
-                row[6] = 1.0 if primitive == "contour" else 0.0
-                row[7] = 1.0 if primitive == "branch" else 0.0
-                row[8] = _norm(float(node.sweep_length_px), 2000.0)
-                row[9] = math.log1p(max(0, int(node.local_turn_count))) / math.log1p(64.0)
+                primitive = str(node.primitive_family)
+                _set(row, f"primitive_{primitive}" if primitive in ("area", "contour", "branch") else "primitive_area", 1.0)
+                # Parent component's discrete parameter record, when available.
+                program = context.programs.get(str(slot.program_id))
+                if program is not None:
+                    component = next(
+                        (
+                            item
+                            for item in program.components
+                            if item.plan.plan_id == slot.plan_id
+                        ),
+                        None,
+                    )
+                    if component is not None:
+                        _encode_geometry_parameters(row, primitive, dict(component.parameters))
+                _set(row, "plan_has_geometry", 1.0)
+                _set(row, "plan_sweep_length_norm", _norm(float(node.sweep_length_px), 2000.0))
+                _set(
+                    row,
+                    "plan_turn_count_log",
+                    math.log1p(max(0, int(node.local_turn_count))) / math.log1p(64.0),
+                )
+                increment, overlap = _node_coverage_effects(context, node)
+                _set(row, "plan_coverage_increment", increment)
+                _set(row, "plan_duplicate_coverage", overlap)
+                # Backwards-compatible named coverage columns are the same facts.
                 requirement = context.requirements.get(str(node.target_id))
                 if requirement is not None:
-                    total = float(max(1, int(requirement["mask"].sum())))
-                    footprint = node.coverage_geometry
-                    covered_now = context.covered_union_for(str(node.target_id))
-                    if isinstance(footprint, dict) and "mask" in footprint:
-                        mask = coverage_mask(footprint)
-                        origin = coverage_origin(footprint)
-                        ref_origin = requirement["origin_xy"]
-                        dx = origin[0] - ref_origin[0]
-                        dy = origin[1] - ref_origin[1]
-                        h, w = covered_now.shape
-                        y1, y2 = max(0, dy), min(h, dy + mask.shape[0])
-                        x1, x2 = max(0, dx), min(w, dx + mask.shape[1])
-                        increment = 0
-                        overlap = 0
-                        if y2 > y1 and x2 > x1:
-                            piece = mask[
-                                y1 - dy : y1 - dy + (y2 - y1), x1 - dx : x1 - dx + (x2 - x1)
-                            ]
-                            new_pixels = np.logical_and(
-                                piece, np.logical_not(covered_now[y1:y2, x1:x2])
-                            )
-                            overlap_pixels = np.logical_and(piece, covered_now[y1:y2, x1:x2])
-                            requirement_mask = requirement["mask"]
-                            increment = int(
-                                np.logical_and(
-                                    new_pixels, requirement_mask[y1:y2, x1:x2]
-                                ).sum()
-                            )
-                            overlap = int(
-                                np.logical_and(
-                                    overlap_pixels, requirement_mask[y1:y2, x1:x2]
-                                ).sum()
-                            )
-                        row[10] = _norm(float(increment) / total, 1.0)
-                        row[11] = _norm(float(overlap) / total, 1.0)
+                    _set(row, "plan_coverage_fraction", 0.0)
                 if node.entry_pose is not None:
-                    row[12] = _norm(float(node.entry_pose.x), 4096.0)
-                    row[13] = _norm(float(node.entry_pose.y), 4096.0)
+                    _set(row, "plan_entry_x_norm", _norm(float(node.entry_pose.x), 4096.0))
+                    _set(row, "plan_entry_y_norm", _norm(float(node.entry_pose.y), 4096.0))
                     h_sin, h_cos = _heading_sin_cos(node.entry_pose.heading_rad)
-                    row[14] = h_sin
-                    row[15] = h_cos
+                    _set(row, "plan_entry_heading_sin", h_sin)
+                    _set(row, "plan_entry_heading_cos", h_cos)
+                if node.exit_pose is not None:
+                    _set(row, "plan_exit_x_norm", _norm(float(node.exit_pose.x), 4096.0))
+                    _set(row, "plan_exit_y_norm", _norm(float(node.exit_pose.y), 4096.0))
+                    h_sin, h_cos = _heading_sin_cos(node.exit_pose.heading_rad)
+                    _set(row, "plan_exit_heading_sin", h_sin)
+                    _set(row, "plan_exit_heading_cos", h_cos)
                 relation["program_id"] = str(slot.program_id)
                 relation["component_id"] = str(slot.geometry_unit_id.split(":pass:")[0])
                 relation["slot_id"] = str(slot.slot_id)
@@ -284,7 +606,10 @@ def _action_basic_features(context, action, *, position_scale: float = 1.0) -> T
                 relation["footprint"] = node.coverage_geometry
                 relation["target_id"] = str(node.target_id)
     elif kind.value == "select_organization":
-        relation["target_id"] = str(payload.target_id)
+        _encode_organization(row, context, payload)
+        relation["target_id"] = str(
+            getattr(payload, "target_id", "") or getattr(payload, "merge_id", "")
+        )
     elif kind.value == "select_primitive":
         draft = context.draft
         component = None if draft is None else draft.pending()
@@ -293,9 +618,8 @@ def _action_basic_features(context, action, *, position_scale: float = 1.0) -> T
             relation["program_id"] = str(draft.program_id())
             relation["target_id"] = str(component.target_id)
             primitive = str(payload.primitive)
-            row[5] = 1.0 if primitive == "area" else 0.0
-            row[6] = 1.0 if primitive == "contour" else 0.0
-            row[7] = 1.0 if primitive == "branch" else 0.0
+            if primitive in ("area", "contour", "branch"):
+                _set(row, f"primitive_{primitive}", 1.0)
     elif kind.value == "select_geometry":
         draft = context.draft
         component = None if draft is None else draft.pending()
@@ -304,39 +628,52 @@ def _action_basic_features(context, action, *, position_scale: float = 1.0) -> T
             relation["program_id"] = str(draft.program_id())
             relation["target_id"] = str(component.target_id)
             primitive = str(payload.primitive)
-            row[5] = 1.0 if primitive == "area" else 0.0
-            row[6] = 1.0 if primitive == "contour" else 0.0
-            row[7] = 1.0 if primitive == "branch" else 0.0
+            if primitive in ("area", "contour", "branch"):
+                _set(row, f"primitive_{primitive}", 1.0)
+            parameters = dict(payload.parameters)
+            _encode_geometry_parameters(row, primitive, parameters)
             probe = context.probe.probe(
                 component.scope_key,
                 component.target_id,
                 primitive,
-                dict(payload.parameters),
+                parameters,
                 target_ids=component.target_ids,
                 decomposition=component.decomposition,
                 part_id=component.part_id,
                 region_override=component.region_override,
             )
             relation["footprint"] = probe.get("coverage")
-            parameters = dict(payload.parameters)
-            axis_deg = parameters.get("sweep_axis_deg")
-            if axis_deg is not None:
-                radians = math.radians(float(axis_deg))
-                row[14] = math.sin(radians)
-                row[15] = math.cos(radians)
-            start_side = str(parameters.get("start_side", ""))
-            strip_order = str(parameters.get("strip_order", ""))
-            orientation = str(parameters.get("orientation", ""))
-            loop_order = str(parameters.get("loop_order", ""))
-            value = (
-                (1.0 if start_side == "high" else 0.0)
-                + (1.0 if strip_order == "boustrophedon" else 0.0)
-                + (1.0 if strip_order == "longest_first" else 0.0)
-                + (1.0 if orientation == "ccw" else 0.0)
-                + (1.0 if orientation == "cw" else 0.0)
-                + (1.0 if loop_order == "smallest_first" else 0.0)
-            )
-            row[10] = min(1.0, value / 4.0)
+            plan = probe.get("plan")
+            if plan is not None:
+                target_ids = list(component.target_ids) or [str(component.target_id)]
+                _encode_plan_facts(
+                    context,
+                    row,
+                    plan,
+                    coverage_geometry_record=probe.get("coverage"),
+                    coverage_target_ids=target_ids,
+                )
+                # Coverage increment / duplicate of the probed tight coverage.
+                if isinstance(probe.get("coverage"), dict):
+                    class _ProbeNode:
+                        pass
+                    proxy = _ProbeNode()
+                    proxy.coverage_geometry = probe["coverage"]
+                    proxy.coverage_target_ids = tuple(target_ids)
+                    proxy.target_id = str(component.target_id)
+                    increment, overlap = _node_coverage_effects(context, proxy)
+                    _set(row, "plan_coverage_increment", increment)
+                    _set(row, "plan_duplicate_coverage", overlap)
+                plan_entry, plan_exit = _plan_entry_exit(plan)
+                relation["entry_xy"] = (
+                    (plan_entry.x, plan_entry.y) if plan_entry is not None else None
+                )
+                relation["exit_xy"] = (
+                    (plan_exit.x, plan_exit.y) if plan_exit is not None else None
+                )
+                relation["heading"] = (
+                    plan_entry.heading_rad if plan_entry is not None else None
+                )
     return row, relation
 
 

@@ -19,6 +19,7 @@ import numpy as np
 import torch
 
 from ..constraint_manager import NoFeasibleDecisionError
+from ..coverage_constraints import node_covers_target
 from ...contracts.geometry import coverage_mask, coverage_origin
 from ..evaluator import evaluate_decision
 from ..models.rrnco.model import build_decision_result
@@ -121,7 +122,7 @@ def overlap_metrics(final_problem, result) -> Dict[str, float]:
         count = np.zeros(reference.shape, dtype=np.int16)
         for unit_id in result.execution_order:
             node = by_id.get(unit_id)
-            if node is None or node.target_id != str(constraint.get("target_id")):
+            if node is None or not node_covers_target(node, str(constraint.get("target_id"))):
                 continue
             coverage = node.coverage_geometry
             if not isinstance(coverage, dict) or "mask" not in coverage:

@@ -24,7 +24,7 @@ from ..action_space.state_encoder import local_feature_dimensions
 
 CHECKPOINT_FORMAT = "morph/joint-motion-policy/1"
 ACTION_SCHEMA = "morph/actions/five-kind/1"
-FEATURE_SCHEMA = "morph/static-local-state/1"
+FEATURE_SCHEMA = "morph/static-local-state/2"
 
 
 class CheckpointCompatibilityError(RuntimeError):
@@ -84,6 +84,11 @@ class CheckpointMetadata:
     feature_schema: str = FEATURE_SCHEMA
     adapter_parameter_count: int = 0
     feature_dimensions: Dict[str, int] = None
+    best_validation_metrics: Dict[str, object] = None
+    best_epoch: int = 0
+    best_patience: int = 0
+    split_manifest_hash: str = ""
+    scene_groups_hash: str = ""
 
     def as_dict(self) -> Dict[str, object]:
         return {
@@ -98,8 +103,13 @@ class CheckpointMetadata:
             "epoch": int(self.epoch),
             "random_seed": int(self.random_seed),
             "dataset_manifest_hash": self.dataset_manifest_hash,
+            "split_manifest_hash": str(self.split_manifest_hash),
+            "scene_groups_hash": str(self.scene_groups_hash),
             "code_version": self.code_version,
             "validation_metrics": dict(self.validation_metrics),
+            "best_validation_metrics": dict(self.best_validation_metrics or {}),
+            "best_epoch": int(self.best_epoch),
+            "best_patience": int(self.best_patience),
         }
 
 
@@ -201,6 +211,12 @@ def load_adapter_checkpoint(
         action_schema=str(metadata.get("action_schema", ACTION_SCHEMA)),
         feature_schema=str(metadata.get("feature_schema", FEATURE_SCHEMA)),
         adapter_parameter_count=int(metadata.get("adapter_parameter_count", 0)),
+        feature_dimensions=dict(metadata.get("feature_dimensions", {}) or {}) or None,
+        best_validation_metrics=dict(metadata.get("best_validation_metrics", {}) or {}),
+        best_epoch=int(metadata.get("best_epoch", 0)),
+        best_patience=int(metadata.get("best_patience", 0)),
+        split_manifest_hash=str(metadata.get("split_manifest_hash", "")),
+        scene_groups_hash=str(metadata.get("scene_groups_hash", "")),
     )
 
 
@@ -213,10 +229,12 @@ def adapter_hash(policy: RrncoJointPolicy) -> str:
 
 
 def write_json(path, payload) -> Path:
+    from .metrics import json_safe
+
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
+        json.dumps(json_safe(payload), ensure_ascii=False, indent=2, allow_nan=False),
         encoding="utf-8",
     )
     return path

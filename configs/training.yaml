@@ -12,6 +12,7 @@
 extends: base.yaml
 
 training:
+  # Supported: adamw (default) or adam.
   optimizer: adamw
   learning_rate: 1.0e-4
   weight_decay: 0.0
@@ -34,5 +35,7 @@ training:
   # null = the whole validation split.
   validation_instances: null
   validation_every: 1
+  # Print one progress line every N epochs; history CSV still records every epoch.
   log_every: 1
+  # Deterministic torch algorithms / cudnn settings when true.
   deterministic: true

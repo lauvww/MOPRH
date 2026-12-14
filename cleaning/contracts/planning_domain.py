@@ -243,12 +243,6 @@ class PlanningDomain:
             "merge_id": merge.merge_id,
         }
 
-
-def _aligned_group(masks_by_target, origins, group):
-    from ..primitives.parametric.merge import aligned_group_masks
-
-    return aligned_group_masks(masks_by_target, origins, group)
-
     def as_dict(self) -> Dict[str, Any]:
         return {
             "task_id": self.task_id,
@@ -257,3 +251,9 @@ def _aligned_group(masks_by_target, origins, group):
             "tool_profile": dict(self.tool_profile),
             "connections": [dict(item) for item in self.connections],
         }
+
+
+def _aligned_group(masks_by_target, origins, group):
+    from ..primitives.parametric.merge import aligned_group_masks
+
+    return aligned_group_masks(masks_by_target, origins, group)
