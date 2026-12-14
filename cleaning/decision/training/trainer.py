@@ -1,19 +1,16 @@
-"""The adapter training loop: batching, early stopping and run artefacts.
+"""The adapter training loop of the single joint motion policy.
 
-One epoch walks every training instance once, in a seeded shuffle order, in
-batches of ``batch_size``. For each instance it encodes once, draws
-``rollout_samples`` decisions and turns them into one group advantage. A batch's
-loss is the mean of its usable groups' losses, so a batch is one optimiser step
-over several problems rather than one step per problem -- that is what makes
-``batch_size`` mean what it says.
+One epoch walks every training instance once in a seeded shuffle, in batches of
+``batch_size``.  For each instance the static global context is encoded once;
+``rollout_samples`` independent complete rollouts are sampled (organisation,
+primitives, geometry, unit direction, execution order) through the same
+``policy.rollout`` used by inference; each sample's complete route cost is
+measured; group-relative advantages are computed *without* any fixed-geometry
+reference solve; the batch's usable samples form one optimizer update.
 
-Groups that carry no signal (identical action traces, or a cost spread below
-``1e-9`` s) are counted in ``low_diversity_groups`` and skipped. They contribute
-no gradient, no NaN, and no fabricated zero advantage.
-
-Early stopping watches the validation mean total time of the *full* corpus split,
-evaluated greedily. The best epoch's adapter is kept as ``best_adapter.ckpt``;
-``last_adapter.ckpt`` is written every epoch so an interrupted run can resume.
+Frozen correctness is proven once with a real update: the pretrained weights are
+snapshotted when training starts and compared once after the first optimizer
+step.  Old adapter files are never loaded.
 """
 
 from __future__ import annotations
@@ -21,18 +18,18 @@ from __future__ import annotations
 import math
 import random
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 import torch
 
-from ..baselines.joint_cost import JointSearchSettings
 from ..models.rrnco.checkpoint_loader import CHECKPOINT_SHA256
 from ..models.rrnco.loader import load_policy
 from ..models.rrnco.network import RrncoJointPolicy
 from .checkpoint import (
-    ADAPTER_FORMAT_PARAMETRIC,
+    ACTION_SCHEMA,
+    FEATURE_SCHEMA,
     CheckpointMetadata,
     adapter_hash,
     code_version,
@@ -44,37 +41,23 @@ from .dataset import TaskSetCorpus, resolve_corpus
 from .group_split import SplitManifest, build_split, load_split, write_split
 from .metrics import append_history_row, read_history, write_history, write_summary
 from .policy_gradient import (
-    ADAPTER_PARAMETER_COUNT,
     AdamWSettings,
     FrozenGuard,
     StepMetrics,
     adapter_optimizer,
+    apply_group_update,
 )
-from .reward import (
-    ReferenceCostCache,
-    entropy_coefficient,
-    group_advantages,
-    sampling_temperature,
-)
-from .rollout_sampler import StructureCache, encode, sample_group
+from .reward import entropy_coefficient, group_advantages, sampling_temperature
+from .rollout_sampler import sample_group
 from .validation import evaluate_instance, summarise
 
 
 class TrainingDisabledError(RuntimeError):
-    """Raised when the training entry point is asked to run without a config.
-
-    Training is not disabled any more: :func:`run_training` is a real entry point
-    that only ever writes adapter checkpoints. The historical error name is kept
-    so an existing caller can still catch it, and so a *misuse* of the entry point
-    (no config, no corpus) has one explicit error family instead of a silent
-    no-op.
-    """
+    """Raised when the training entry point is asked to run without a config."""
 
 
 @dataclass(frozen=True)
 class TrainingConfig:
-    """Every knob of a run, read from ``configs/training.yaml``."""
-
     optimizer: str = "adamw"
     learning_rate: float = 1e-4
     weight_decay: float = 0.0
@@ -89,8 +72,8 @@ class TrainingConfig:
     temperature_decay: str = "linear"
     random_seed: int = 0
     device: str = "cuda"
-    task_set_dir: str = "data/task_sets"
-    output_dir: str = "results/rrnco_training"
+    task_set_dir: str = "data/morph_task_sets"
+    output_dir: str = "results/morph_joint_motion"
     scene_groups: str = "data/mask_64B/scene_groups.json"
     validation_instances: Optional[int] = None
     validation_every: int = 1
@@ -117,8 +100,6 @@ class TrainingConfig:
 
     @classmethod
     def from_mapping(cls, mapping: Dict[str, object]) -> "TrainingConfig":
-        """Build from the YAML ``training:`` section, ignoring unknown keys."""
-
         section = dict(mapping.get("training", mapping))
         known = {field_name for field_name in cls.__dataclass_fields__}
         unknown = sorted(set(section) - known)
@@ -132,47 +113,51 @@ class TrainingConfig:
 
 @dataclass
 class EpochRecord:
-    """One epoch's aggregates, in the same shape the CSV row uses."""
-
     epoch: int
-    train_reward: float
     train_cost: float
-    joint_cost_reference: float
-    relative_improvement: float
+    train_cost_std: float
     entropy: float
     gradient_norm: float
     adapter_parameter_change: float
     low_diversity_groups: int
     instances: int
+    legal_rollouts: int
     illegal_rollouts: int
     epoch_seconds: float
     learning_rate: float
     entropy_coefficient: float
     sampling_temperature: float
-    validation: Optional[Dict[str, object]] = None
-    pretrained_max_delta: float = 0.0
-    pretrained_gradient_norm: float = 0.0
-    adapter_parameters: int = ADAPTER_PARAMETER_COUNT
     usable_groups: int = 0
     optimiser_steps: int = 0
+    action_counts: Dict[str, int] = field(default_factory=dict)
+    organization_diversity: float = 0.0
+    geometry_diversity: float = 0.0
+    mean_duplicate_fraction: float = 0.0
+    mean_sweep_s: float = float("nan")
+    mean_transfer_s: float = float("nan")
+    mean_turn_s: float = float("nan")
+    mean_contact_switch_s: float = float("nan")
+    mean_initial_s: float = float("nan")
+    mean_coverage_min_fraction: float = 0.0
+    trainable_gradients_nonzero: int = 0
+    validation: Optional[Dict[str, object]] = None
+    adapter_parameters: int = 0
 
     def as_row(self) -> Dict[str, object]:
         validation = self.validation or {}
         return {
             "epoch": self.epoch,
-            "train_reward": self.train_reward,
             "train_cost": self.train_cost,
+            "train_cost_std": self.train_cost_std,
             "validation_cost": validation.get("mean_total_s", ""),
-            "joint_cost_reference": validation.get(
-                "mean_joint_cost_reference_s", self.joint_cost_reference
-            ),
-            "relative_improvement": validation.get(
-                "mean_relative_gain", self.relative_improvement
-            ),
-            "sweep_time": validation.get("mean_sweep_s", ""),
-            "turn_time": validation.get("mean_turn_s", ""),
-            "contact_switch_time": validation.get("mean_contact_switch_s", ""),
-            "transfer_time": validation.get("mean_transfer_s", ""),
+            "validation_legal_rate": validation.get("feasibility_rate", ""),
+            "validation_coverage_min_fraction": validation.get("coverage_min_fraction", ""),
+            "sweep_time": validation.get("mean_sweep_s", self.mean_sweep_s),
+            "turn_time": validation.get("mean_turn_s", self.mean_turn_s),
+            "contact_switch_time": validation.get("mean_contact_switch_s", self.mean_contact_switch_s),
+            "transfer_time": validation.get("mean_transfer_s", self.mean_transfer_s),
+            "initial_transition_s": validation.get("mean_initial_transition_s", self.mean_initial_s),
+            "initial_time": validation.get("mean_initial_transition_s", self.mean_initial_s),
             "feasibility_rate": validation.get("feasibility_rate", ""),
             "entropy": self.entropy,
             "usable_groups": self.usable_groups,
@@ -184,21 +169,27 @@ class EpochRecord:
             "low_diversity_rate": (
                 self.low_diversity_groups / self.instances if self.instances else ""
             ),
-            "pretrained_max_delta": self.pretrained_max_delta,
-            "pretrained_gradient_norm": self.pretrained_gradient_norm,
             "adapter_parameters": self.adapter_parameters,
             "epoch_seconds": self.epoch_seconds,
             "learning_rate": self.learning_rate,
             "entropy_coefficient": self.entropy_coefficient,
             "sampling_temperature": self.sampling_temperature,
+            "legal_rollouts": self.legal_rollouts,
             "illegal_rollouts": self.illegal_rollouts,
+            "organization_diversity": self.organization_diversity,
+            "geometry_diversity": self.geometry_diversity,
+            "mean_duplicate_fraction": self.mean_duplicate_fraction,
+            "action_select_organization": self.action_counts.get("select_organization", 0),
+            "action_select_primitive": self.action_counts.get("select_primitive", 0),
+            "action_select_geometry": self.action_counts.get("select_geometry", 0),
+            "action_select_next_unit": self.action_counts.get("select_next_unit", 0),
+            "action_finish": self.action_counts.get("finish", 0),
+            "trainable_gradients_nonzero": self.trainable_gradients_nonzero,
         }
 
 
 @dataclass
 class TrainingResult:
-    """What a finished (or stopped) run produced."""
-
     output_dir: Path
     best_epoch: int
     best_validation: Dict[str, object]
@@ -228,12 +219,6 @@ class Trainer:
         )
         self.output_dir = self._absolute(config.output_dir)
         self.corpus = corpus if corpus is not None else resolve_corpus(config.task_set_dir)
-        self.structure_cache = StructureCache()
-        self.reference_cache = ReferenceCostCache(
-            settings=JointSearchSettings.load(),
-            path=self.output_dir / "joint_cost_reference.json",
-        )
-
         if policy is None:
             self.policy, self.report = load_policy()
         else:
@@ -262,8 +247,7 @@ class Trainer:
         self._best_epoch = 0
         self._best_validation: Dict[str, object] = {}
         self._history: List[Dict[str, object]] = []
-
-    # -- paths ---------------------------------------------------------------
+        self._freeze_verified = False
 
     def _absolute(self, value) -> Path:
         path = Path(value)
@@ -278,8 +262,6 @@ class Trainer:
     # -- data ----------------------------------------------------------------
 
     def prepare_split(self, *, force: bool = False) -> SplitManifest:
-        """Load the committed split, or draw and write it the first time."""
-
         path = self.output_dir / "split_manifest.json"
         if path.is_file() and not force:
             self.split = load_split(path)
@@ -303,8 +285,6 @@ class Trainer:
         return self.split
 
     def _validate_split(self) -> None:
-        """The corpus, the split and the split's own groups must agree."""
-
         assert self.split is not None
         known = set(self.corpus.instance_ids())
         assigned = set(self.split.assignment)
@@ -349,8 +329,6 @@ class Trainer:
                 self.corpus,
                 instance_id,
                 split=split,
-                structures=self.structure_cache,
-                reference=self.reference_cache,
                 seed=self.config.random_seed,
             )
             for instance_id in instance_ids
@@ -379,152 +357,207 @@ class Trainer:
             decay=config.entropy_decay,
         )
         started = time.perf_counter()
-
         totals = {
-            "reward": 0.0,
             "cost": 0.0,
-            "reference": 0.0,
+            "cost_sq": 0.0,
+            "cost_n": 0,
             "entropy": 0.0,
             "gradient_norm": 0.0,
             "parameter_change": 0.0,
             "low_diversity": 0,
-            "illegal_rollouts": 0,
+            "illegal": 0,
+            "legal": 0,
             "groups": 0,
             "steps": 0,
             "usable_groups": 0,
             "entropy_groups": 0,
+            "organization_diversity": 0.0,
+            "geometry_diversity": 0.0,
+            "duplicate_fraction": 0.0,
+            "duplicate_groups": 0,
+            "sweep": 0.0,
+            "transfer": 0.0,
+            "turn": 0.0,
+            "contact": 0.0,
+            "initial": 0.0,
+            "coverage_min": 1.0,
+            "coverage_groups": 0,
+            "action_counts": {},
+            "gradients_nonzero": 0,
         }
 
         for batch_start in range(0, len(order), config.batch_size):
             batch = order[batch_start : batch_start + config.batch_size]
             losses: List[torch.Tensor] = []
-            batch_entropies: List[torch.Tensor] = []
-            batch_advantages: List[float] = []
+            entropies: List[torch.Tensor] = []
+            advantages_all: List[float] = []
             for offset, instance_id in enumerate(batch):
-                problem = self.corpus.load_problem(instance_id)
-                structure = self.structure_cache.get(instance_id, problem)
+                problem = self.corpus.load_planning_input(instance_id)
                 seed = config.random_seed + epoch * 1009 + batch_start + offset
                 prepare_started = time.perf_counter()
-                encoded = encode(
-                    self.policy, problem, structure, seed=seed, grad=True
-                )
-                torch.cuda.synchronize() if self.device.type == "cuda" else None
+                encoded = self.policy.encode_static(problem, seed=seed, grad=True)
+                if self.device.type == "cuda":
+                    torch.cuda.synchronize()
                 prepare_seconds = time.perf_counter() - prepare_started
-
                 group = sample_group(
                     self.policy,
                     problem,
-                    structure,
                     encoded,
                     instance_id=instance_id,
                     samples=config.rollout_samples,
                     temperature=temperature,
                     seed=seed,
+                    grad=True,
                     prepare_seconds=prepare_seconds,
+                    return_grad=True,
                 )
-                reference_cost = self.reference_cache.get(instance_id, problem)
-                advantages = group_advantages(
-                    group.costs,
-                    group.legal_flags,
-                    group.action_traces,
-                    reference_cost,
-                )
+                # One backward graph is kept per sample's log-probability; the
+                # shared static encoding is inside each sample graph through the
+                # adapter.  Advantages are computed per instance group.
+                group_ok = [sample.legal for sample in group.samples]
+                costs = [sample.cost_s for sample in group.samples]
+                advantages = group_advantages(costs, group_ok)
                 totals["groups"] += 1
-                totals["illegal_rollouts"] += sum(1 for ok in group.legal_flags if not ok)
-                legal_samples = group.legal_samples()
+                totals["illegal"] += sum(1 for ok in group_ok if not ok)
+                totals["legal"] += sum(1 for ok in group_ok if ok)
+                legal_samples = [s for s in group.samples if s.legal]
+                for sample in group.samples:
+                    for key, count in sample.action_counts.items():
+                        totals["action_counts"][key] = totals["action_counts"].get(key, 0) + int(count)
                 if legal_samples:
-                    totals["cost"] += sum(sample.cost_s for sample in legal_samples) / len(
-                        legal_samples
-                    )
-                    totals["reward"] += sum(
-                        advantages.rewards[i]
-                        for i in range(len(advantages.rewards))
-                        if math.isfinite(advantages.rewards[i])
-                    ) / len(legal_samples)
-                    totals["reference"] += reference_cost
+                    legal_costs = [sample.cost_s for sample in legal_samples]
+                    mean_cost = sum(legal_costs) / len(legal_costs)
+                    totals["cost"] += mean_cost
+                    totals["cost_sq"] += mean_cost * mean_cost
+                    totals["cost_n"] += 1
+                    orgs = {sample.organization_signature for sample in legal_samples}
+                    geoms = {sample.geometry_signature for sample in legal_samples}
+                    totals["organization_diversity"] += float(len(orgs)) / float(len(legal_samples))
+                    totals["geometry_diversity"] += float(len(geoms)) / float(len(legal_samples))
+                    duplicates = [
+                        float(sample.overlap_metrics.get("duplicate_fraction", 0.0))
+                        for sample in legal_samples
+                        if sample.overlap_metrics
+                    ]
+                    if duplicates:
+                        totals["duplicate_fraction"] += sum(duplicates) / len(duplicates)
+                        totals["duplicate_groups"] += 1
+                    for sample in legal_samples:
+                        breakdown = sample.breakdown or {}
+                        totals["sweep"] += float(breakdown.get("sweep_s", 0.0) or 0.0)
+                        totals["transfer"] += float(breakdown.get("transfer_s", 0.0) or 0.0)
+                        totals["turn"] += float(breakdown.get("turn_s", 0.0) or 0.0)
+                        totals["contact"] += float(breakdown.get("contact_switch_s", 0.0) or 0.0)
+                        totals["initial"] += float(breakdown.get("initial_transition_s", 0.0) or 0.0)
+                        coverage = sample.coverage_status or {}
+                        fractions = [
+                            float(item.get("coverage_fraction", 0.0))
+                            for item in coverage.values()
+                        ]
+                        if fractions:
+                            totals["coverage_min"] = min(totals["coverage_min"], min(fractions))
+                        totals["coverage_groups"] += 1
                 if not advantages.is_usable:
                     totals["low_diversity"] += 1
                     continue
-                totals["usable_groups"] += 1
                 usable = [
                     index for index, value in enumerate(advantages.advantages) if value != 0.0
                 ]
                 if not usable:
                     totals["low_diversity"] += 1
                     continue
+                totals["usable_groups"] += 1
                 for index in usable:
-                    losses.append(group.samples[index].log_probability)
-                    batch_entropies.append(group.samples[index].entropy)
-                    batch_advantages.append(float(advantages.advantages[index]))
-                # Recorded per group as the *sum of per-decision-step* entropy,
-                # i.e. the entropy of one whole route, not per action. It is then
-                # averaged over optimiser steps, so the CSV's `entropy` column is
-                # "mean route entropy of the usable samples in a batch". The
-                # per-action figure a report usually quotes is that value divided
-                # by the route length; `results/*/entropy_evaluation.json` records
-                # it explicitly for the greedy decode.
+                    sample = group.samples[index]
+                    if not sample.legal:
+                        continue
+                    # Recompute the sample log-probability through a fresh graph?
+                    # No: the sampler keeps the exact sampled tensor when grad=True.
+                    losses.append(sample.log_probability)
+                    entropies.append(sample.mean_entropy)
+                    advantages_all.append(float(advantages.advantages[index]))
                 totals["entropy"] += float(
-                    torch.stack([group.samples[i].entropy for i in usable]).mean().detach()
+                    torch.stack(
+                        [group.samples[i].mean_entropy for i in usable]
+                    ).mean().detach()
                 )
                 totals["entropy_groups"] += 1
 
             if not losses:
-                # Every group in this batch was skipped: there is nothing to
-                # differentiate. Counting it is the honest record; inventing a
-                # zero loss would step the optimiser on noise.
                 continue
-
-            from .policy_gradient import apply_group_update
-
             metrics: StepMetrics = apply_group_update(
                 self.policy,
                 self.optimizer,
                 self.guard,
                 log_probabilities=losses,
-                entropies=batch_entropies,
-                advantages=batch_advantages,
+                entropies=entropies,
+                advantages=advantages_all,
                 beta=beta,
                 gradient_clip_norm=config.gradient_clip_norm,
+                verify_pretrained=not self._freeze_verified,
             )
+            if not self._freeze_verified:
+                self._freeze_verified = True
+                self.guard.assert_unchanged(
+                    self.policy, where="right after the first optimizer step"
+                )
             totals["steps"] += 1
             totals["gradient_norm"] += metrics.gradient_norm
             totals["parameter_change"] = max(
                 totals["parameter_change"], metrics.adapter_parameter_change
             )
 
-        pretrained_delta = self.guard.assert_unchanged(
-            self.policy, where=f"at the end of epoch {epoch}"
+        gradients_nonzero = sum(
+            1
+            for name, parameter in self.policy.named_parameters()
+            if name.startswith("adapter.")
+            and parameter.grad is not None
+            and float(parameter.grad.detach().abs().max()) > 0.0
         )
-        pretrained_gradient = self.guard.pretrained_gradient_norm(self.policy)
+        totals["gradients_nonzero"] = gradients_nonzero
         groups = max(1, totals["groups"])
+        cost_n = max(1, totals["cost_n"])
+        mean_cost = totals["cost"] / cost_n
+        variance = max(0.0, totals["cost_sq"] / cost_n - mean_cost * mean_cost)
         steps = max(1, totals["steps"])
+        legal_count = max(1, totals["legal"])
         return EpochRecord(
             epoch=epoch,
-            train_reward=totals["reward"] / groups,
-            train_cost=totals["cost"] / groups,
-            joint_cost_reference=totals["reference"] / groups,
-            relative_improvement=(
-                (totals["reference"] - totals["cost"]) / totals["reference"]
-                if totals["reference"] > 0 else float("nan")
-            ),
+            train_cost=mean_cost,
+            train_cost_std=math.sqrt(variance),
             entropy=(
                 totals["entropy"] / totals["entropy_groups"]
-                if totals["entropy_groups"] else float("nan")
+                if totals["entropy_groups"]
+                else float("nan")
             ),
             gradient_norm=totals["gradient_norm"] / steps,
             adapter_parameter_change=totals["parameter_change"],
             low_diversity_groups=totals["low_diversity"],
             instances=len(order),
-            illegal_rollouts=totals["illegal_rollouts"],
+            legal_rollouts=totals["legal"],
+            illegal_rollouts=totals["illegal"],
             epoch_seconds=time.perf_counter() - started,
             learning_rate=config.learning_rate,
             entropy_coefficient=beta,
             sampling_temperature=temperature,
-            pretrained_max_delta=pretrained_delta,
-            pretrained_gradient_norm=pretrained_gradient,
-            adapter_parameters=ADAPTER_PARAMETER_COUNT,
             usable_groups=totals["usable_groups"],
             optimiser_steps=totals["steps"],
+            action_counts=dict(totals["action_counts"]),
+            organization_diversity=totals["organization_diversity"] / cost_n,
+            geometry_diversity=totals["geometry_diversity"] / cost_n,
+            mean_duplicate_fraction=(
+                totals["duplicate_fraction"] / max(1, totals["duplicate_groups"])
+            ),
+            mean_sweep_s=totals["sweep"] / legal_count,
+            mean_transfer_s=totals["transfer"] / legal_count,
+            mean_turn_s=totals["turn"] / legal_count,
+            mean_contact_switch_s=totals["contact"] / legal_count,
+            mean_initial_s=totals["initial"] / legal_count,
+            mean_coverage_min_fraction=(
+                totals["coverage_min"] if totals["coverage_groups"] else 0.0
+            ),
+            trainable_gradients_nonzero=gradients_nonzero,
+            adapter_parameters=int(self.policy.adapter_parameter_count()),
         )
 
     # -- run -----------------------------------------------------------------
@@ -537,23 +570,16 @@ class Trainer:
         history_path = self.output_dir / "training_history.csv"
         start_epoch = 0
         if resume is not None:
-            metadata = load_adapter_checkpoint(
-                resume, self.policy, optimizer=self.optimizer
-            )
+            metadata = load_adapter_checkpoint(resume, self.policy, optimizer=self.optimizer)
             start_epoch = int(metadata.epoch) + 1
             self._history = read_history(history_path)
             best = metadata.validation_metrics.get("mean_total_s")
             if best is not None and math.isfinite(float(best)):
                 self._best_validation = dict(metadata.validation_metrics)
                 self._best_epoch = int(metadata.epoch)
-            print(
-                f"resumed {resume} at epoch {start_epoch} (base sha256 "
-                f"{metadata.base_checkpoint_sha256[:12]}...)",
-                flush=True,
-            )
+            self._freeze_verified = True
         else:
             write_history(history_path, [])
-
         train_ids = self.training_instances()
         validation_ids = self.validation_instances()
         if smoke:
@@ -577,10 +603,6 @@ class Trainer:
                 ):
                     self._best_validation = validation
                     self._best_epoch = epoch
-                    # The best adapter is written out immediately: keeping a copy
-                    # in memory as well would double the memory an adapter is
-                    # allowed to occupy and buy nothing (the file is the source of
-                    # truth for `--resume` too).
                     self._save_checkpoint(
                         self.output_dir / "best_adapter.ckpt",
                         epoch=epoch,
@@ -609,10 +631,6 @@ class Trainer:
                 break
             if patience >= config.early_stopping_patience:
                 stopped_early = True
-                print(
-                    f"early stop: {patience} epoch(s) without a better validation cost",
-                    flush=True,
-                )
                 break
 
         total_seconds = time.perf_counter() - started
@@ -648,11 +666,10 @@ class Trainer:
             dataset_manifest_hash=self.corpus.manifest_sha256,
             code_version=code_version(self.repository_root),
             validation_metrics={
-                key: value
-                for key, value in dict(metrics).items()
-                if key != "rows"
+                key: value for key, value in dict(metrics).items() if key != "rows"
             },
-            adapter_format=ADAPTER_FORMAT_PARAMETRIC,
+            action_schema=ACTION_SCHEMA,
+            feature_schema=FEATURE_SCHEMA,
             adapter_parameter_count=int(self.policy.adapter_parameter_count()),
         )
 
@@ -674,12 +691,12 @@ class Trainer:
     ) -> Dict[str, object]:
         assert self.split is not None
         return {
-            "artifact": "rrnco_adapter_training_summary",
+            "artifact": "joint_motion_policy_training_summary",
+            "checkpoint_format": "morph/joint-motion-policy/1",
             "run_id": self.output_dir.name,
             "epochs_run": epochs_run,
             "max_epochs": self.config.max_epochs,
             "stopped_early": stopped_early,
-            "early_stopping_patience": self.config.early_stopping_patience,
             "best_epoch": self._best_epoch,
             "best_validation": {
                 key: value
@@ -697,7 +714,7 @@ class Trainer:
             "split_counts": self.split.counts,
             "split_seed": self.split.seed,
             "evaluation_only": list(self.split.evaluation_only),
-            "adapter_parameter_count": ADAPTER_PARAMETER_COUNT,
+            "adapter_parameter_count": int(self.policy.adapter_parameter_count()),
             "frozen_parameter_count": self.guard.parameter_count,
             "adapter_hash": adapter_hash(self.policy),
             "resumed_from": resumed_from,
@@ -709,8 +726,6 @@ class Trainer:
     # -- test-set evaluation --------------------------------------------------
 
     def evaluate_test(self, *, checkpoint: Optional[Path] = None) -> Dict[str, object]:
-        """One greedy pass over the test split, with the best adapter loaded."""
-
         path = checkpoint or (self.output_dir / "best_adapter.ckpt")
         if not path.is_file():
             raise FileNotFoundError(f"no adapter checkpoint to evaluate: {path}")
@@ -721,11 +736,10 @@ class Trainer:
         summary["split"] = "test"
         write_json(self.output_dir / "test_evaluation.json", summary)
         columns = [
-            "instance_id", "split", "legal", "total_s", "joint_cost_reference_s",
-            "relative_gain", "internal_execution_s", "transition_s",
-            "initial_transition_s", "sweep_s", "turn_s", "contact_switch_s",
-            "transfer_s", "unit_count", "coverage_min_fraction",
-            "coverage_shortfall_px", "unsatisfied_constraints",
+            "instance_id", "split", "legal", "total_s",
+            "internal_execution_s", "transition_s", "initial_transition_s",
+            "sweep_s", "turn_s", "contact_switch_s", "transfer_s", "unit_count",
+            "coverage_min_fraction", "coverage_shortfall_px", "unsatisfied_constraints",
         ]
         from .metrics import write_csv
 
@@ -742,14 +756,6 @@ def run_training(
     output_dir=None,
     repository_root=None,
 ) -> TrainingResult:
-    """The real training entry point: adapter-only, checkpointed, auditable.
-
-    ``config_path`` (the CLI's ``--config``) takes precedence over ``config``.
-    ``smoke`` restricts the run to one instance and one epoch so the whole chain
-    -- split, sample, update, freeze check, checkpoint write, checkpoint read --
-    is exercised in seconds.
-    """
-
     if config is None:
         if config_path is None:
             raise TrainingDisabledError(
@@ -757,16 +763,12 @@ def run_training(
             )
         config = load_training_config(config_path)
     if output_dir is not None:
-        config = TrainingConfig(
-            **{**config.as_dict(), "output_dir": str(output_dir)}
-        )
+        config = TrainingConfig(**{**config.as_dict(), "output_dir": str(output_dir)})
     trainer = Trainer(config, repository_root=repository_root)
     return trainer.fit(resume=resume, smoke=smoke)
 
 
 def load_training_config(path) -> TrainingConfig:
-    """Read ``configs/training.yaml`` (an ``extends: base.yaml`` file)."""
-
     from ...configuration import load_yaml
 
     payload = load_yaml(Path(path))

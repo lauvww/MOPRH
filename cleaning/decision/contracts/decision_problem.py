@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -71,6 +71,25 @@ class DecisionNode:
     sweep_length_px: float = 0.0
     local_turn_count: int = 0
     invalid_reasons: List[str] = field(default_factory=list)
+    #: Program that generated this unit (stable identity, not a list index).
+    program_id: str = ""
+    #: Source targets the program consumes (a merged program lists all of them).
+    source_target_ids: Tuple[str, ...] = ()
+
+    @property
+    def slot_id(self) -> str:
+        return f"{self.plan_id}|{self.geometry_unit_id}"
+
+    @property
+    def primitive_family(self) -> str:
+        value = str(self.primitive_type)
+        if value in ("branch", "branch_sweep"):
+            return "branch"
+        if value in ("contour", "contour_follow"):
+            return "contour"
+        if value in ("area", "area_sweep"):
+            return "area"
+        return value
 
     @property
     def slot(self) -> tuple:
@@ -107,6 +126,12 @@ class DecisionProblem:
     coordinate_frame: str = "image_pixels"
     coordinate_unit: str = "px"
     metadata: Dict[str, Any] = field(default_factory=dict)
+    #: The declaration's pure-data parameter domain (static input).
+    planning_domain: Any = None
+    #: Static ordered target geometry graph for the RRNCO global encoder.
+    skill_graph: Any = None
+    #: The single execution-cost model this problem is priced with.
+    cost_model: Any = None
 
     def __post_init__(self) -> None:
         ids = [node.unit_id for node in self.nodes]
@@ -125,7 +150,7 @@ class DecisionProblem:
                 raise ValueError("initial_cost_s must have one value per node")
             if np.any(~np.isfinite(self.initial_cost_s)) or np.any(self.initial_cost_s < 0):
                 raise ValueError("initial costs must be finite and non-negative")
-        if not self.plan_groups:
+        if not self.plan_groups and self.nodes:
             raise ValueError("a decision problem needs at least one plan group")
 
         plan_ids = {node.plan_id for node in self.nodes}

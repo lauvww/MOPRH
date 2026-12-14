@@ -29,6 +29,7 @@ Nothing here recomputes coverage.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -99,13 +100,47 @@ def _axis_from_degrees(angle_deg: float) -> Tuple[float, float]:
 
 
 def _workspace(region_mask: np.ndarray, tool_profile: ToolProfile) -> np.ndarray:
-    return center_workspace_mask(region_mask, float(tool_profile.radius_px))
+    """Tool-centered workspace, cached by mask content and calibration.
+
+    Deterministic geometry only: the same mask and tool profile always yield
+    the same eroded workspace.  The cache is read-only and bounded.
+    """
+
+    return _workspace_cached(
+        np.ascontiguousarray(np.asarray(region_mask, dtype=bool)),
+        round(float(tool_profile.radius_px), 9),
+    )
+
+
+def _mask_digest(mask: np.ndarray, radius_px: float) -> str:
+    digest = hashlib.blake2b(digest_size=8)
+    digest.update(str(tuple(mask.shape)).encode("ascii"))
+    digest.update(f"{float(radius_px):.9f}".encode("ascii"))
+    digest.update(np.ascontiguousarray(mask, dtype=np.uint8).tobytes())
+    return digest.hexdigest()
+
+
+_WORKSPACE_CACHE: Dict[str, np.ndarray] = {}
+
+
+def _workspace_cached(region_mask: np.ndarray, radius_px: float) -> np.ndarray:
+    key = _mask_digest(region_mask, radius_px)
+    cached = _WORKSPACE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    value = center_workspace_mask(region_mask, float(radius_px))
+    if len(_WORKSPACE_CACHE) >= 8:
+        _WORKSPACE_CACHE.pop(next(iter(_WORKSPACE_CACHE)))
+    _WORKSPACE_CACHE[key] = value
+    return value
 
 
 def _strip_runs(
     region_mask: np.ndarray,
     tool_profile: ToolProfile,
     axis: Sequence[float],
+    *,
+    workspace: Optional[np.ndarray] = None,
 ) -> Tuple[List[List[List[int]]], Dict[str, object]]:
     """The strips for one axis, in axis-low to axis-high order.
 
@@ -114,7 +149,8 @@ def _strip_runs(
     axis passed in instead of read from PCA.
     """
 
-    workspace = _workspace(region_mask, tool_profile)
+    if workspace is None:
+        workspace = _workspace(region_mask, tool_profile)
     if not workspace.any():
         return [], {}
     ys, xs = np.nonzero(workspace)
@@ -463,3 +499,105 @@ def default_area_parameters(
         strip_order="serpentine",
         sweep_axis_key="pca_long",
     )
+
+
+def axis_strips(
+    region_mask: np.ndarray,
+    tool_profile: ToolProfile,
+    *,
+    step_deg: float = DEFAULT_AXIS_STEP_DEG,
+) -> List[Tuple[str, float, Tuple[float, float], List[List[List[int]]], str]]:
+    """Every discrete axis with its strips, computed from ONE workspace.
+
+    Returns ``(key, angle_deg, axis, strips, reason)`` in the stable axis order.
+    """
+
+    workspace = _workspace(region_mask, tool_profile)
+    if not workspace.any():
+        return []
+    rows = []
+    for key, angle, axis in axis_table(workspace, step_deg):
+        strips, _info = _strip_runs(
+            region_mask, tool_profile, axis, workspace=workspace
+        )
+        rows.append(
+            (
+                str(key),
+                float(angle),
+                (float(axis[0]), float(axis[1])),
+                strips,
+                "" if strips else "no strip of at least two points inside the workspace",
+            )
+        )
+    return rows
+
+
+def _program_signature(program: Sequence[Sequence[Sequence[int]]]) -> tuple:
+    return tuple(
+        (int(line[0][0]), int(line[0][1]), int(line[-1][0]), int(line[-1][1]), len(line))
+        for line in program
+        if line
+    )
+
+
+def area_parameter_records(
+    region_mask: np.ndarray,
+    tool_profile: ToolProfile,
+    *,
+    step_deg: float = DEFAULT_AXIS_STEP_DEG,
+) -> Tuple[List[Dict[str, object]], List[Dict[str, object]]]:
+    """Feasible area parameter records plus refused axis measurements.
+
+    Layout variants (start side, strip order) are only kept when the resulting
+    strip program really differs from the default one; a single-strip region
+    therefore offers exactly one record per feasible axis.  ``travel_direction``
+    is fixed to ``forward``: the direction of every resulting unit is chosen by
+    the ``SELECT_NEXT_UNIT`` action, so the parameter record does not duplicate
+    that physical choice.
+    """
+
+    records: List[Dict[str, object]] = []
+    refused: List[Dict[str, object]] = []
+    seen = set()
+    rows = axis_strips(region_mask, tool_profile, step_deg=step_deg)
+    for key, angle, _axis, strips, reason in rows:
+        if not strips:
+            refused.append(
+                {
+                    "family": "area",
+                    "parameters": {
+                        "kind": "area",
+                        "sweep_axis_deg": float(angle),
+                        "sweep_axis_key": key,
+                        "start_side": "low",
+                        "travel_direction": "forward",
+                        "strip_order": "serpentine",
+                    },
+                    "reason": reason,
+                }
+            )
+            continue
+        layouts = (
+            [("low", "serpentine")]
+            if len(strips) == 1
+            else [
+                (start_side, strip_order)
+                for start_side in ("low", "high")
+                for strip_order in ("serpentine", "boustrophedon", "longest_first")
+            ]
+        )
+        for start_side, strip_order in layouts:
+            params = AreaGeometryParameters(
+                sweep_axis_deg=float(angle),
+                sweep_axis_key=key,
+                start_side=start_side,
+                travel_direction="forward",
+                strip_order=strip_order,
+            )
+            program = _ordered_strips(strips, params)
+            signature = (key, _program_signature(program))
+            if signature in seen:
+                continue
+            seen.add(signature)
+            records.append(params.as_dict())
+    return records, refused

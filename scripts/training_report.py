@@ -1,10 +1,10 @@
 """Assemble the numbers a training report must cite, from the run's own artefacts.
 
-Nothing is recomputed here: the freeze evidence, the history and the three-arm
+Nothing is recomputed here: the freeze evidence, the history and the joint-policy
 evaluation all come from files the run wrote, so the report cannot disagree with
 the run. This script only aggregates and prints.
 
-    ./.conda/bin/python scripts/training_report.py --output-dir results/rrnco_training
+    ./.conda/bin/python scripts/training_report.py --output-dir results/morph_joint_motion
 """
 
 from __future__ import annotations
@@ -42,20 +42,20 @@ def _float(row, key):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=_REPO_ROOT / "results" / "rrnco_training")
+    parser.add_argument("--output-dir", type=Path, default=_REPO_ROOT / "results" / "morph_joint_motion")
     args = parser.parse_args(argv)
     run = args.output_dir
 
     summary = _load(run / "training_summary.json", {})
     split = _load(run / "split_manifest.json", {})
-    three = _load(run / "three_arm_evaluation.json", {})
+    three = _load(run / "joint_policy_evaluation.json", {})
     history = _history(run / "training_history.csv")
 
     print("== run ==")
     for key in (
         "epochs_run", "max_epochs", "stopped_early", "best_epoch", "total_seconds",
         "seconds_per_epoch", "device", "base_checkpoint_sha256", "adapter_hash",
-        "adapter_parameter_count", "frozen_parameter_count", "dataset_manifest_hash",
+        "adapter_parameter_count", "frozen_parameter_count", "dataset_manifest_hash", "checkpoint_format",
         "code_version", "torch", "cuda",
     ):
         print(f"  {key}: {summary.get(key)}")

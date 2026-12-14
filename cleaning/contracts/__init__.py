@@ -11,6 +11,7 @@ from .enums import ExecutionRole, MotionDirection, PrimitiveType
 from .geometry_validity import GeometryValidity
 from .motion_plan import MotionPlan
 from .motion_unit import MotionUnit
+from .planning_domain import MergeOption, PlanningDomain, TargetDomain
 from .pose import Pose, poses_from_polylines
 
 __all__ = [
@@ -20,9 +21,12 @@ __all__ = [
     "ExecutionRole",
     "GeometryValidity",
     "MotionDirection",
+    "MergeOption",
     "MotionPlan",
     "MotionUnit",
+    "PlanningDomain",
     "Pose",
     "PrimitiveType",
+    "TargetDomain",
     "poses_from_polylines",
 ]

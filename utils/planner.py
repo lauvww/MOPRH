@@ -592,6 +592,22 @@ def _tool_coverage_route_for_region(
             [list(point) for point in segment.get("action_points_xy", [])]
             for segment in selected_segments if segment.get("action_points_xy")
         ],
+        "branch_path_polylines": [
+            [[int(p[0]), int(p[1])] for p in points_list]
+            for points_list in (
+                [
+                    [
+                        [int(p[0]) - x1 - source_x1, int(p[1]) - y1 - source_y1]
+                        for p in segment["action_points_xy"]
+                    ]
+                    for segment in selected_segments
+                    if segment.get("action_points_xy")
+                ]
+                if bool(settings.candidates_enabled)
+                else []
+            )
+            if len(points_list) >= 1
+        ],
     }
 
 

@@ -54,7 +54,9 @@ class JointSearchSettings:
 
     @classmethod
     def load(cls) -> "JointSearchSettings":
-        section = load_yaml(config_root() / "decision.yaml")["joint_search"]
+        from ..configuration import load_yaml as _load_yaml
+
+        section = _load_yaml(config_root() / "baseline_fixed_geometry.yaml")["joint_search"]
         return cls(
             beam_width=int(section["beam_width"]),
             proposals_per_source=int(section["proposals_per_source"]),

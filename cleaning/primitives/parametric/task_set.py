@@ -335,7 +335,7 @@ def build_parametric_task_set(
         )
 
     task_set = CandidateTaskSet(
-        schema_version="candidate-task-set/2.0",
+        schema_version="candidate-task-set/2.1",
         task_id=str(task_id),
         coordinate_frame=str(coordinate_frame),
         coordinate_unit="px",

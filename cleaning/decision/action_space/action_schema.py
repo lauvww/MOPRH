@@ -1,60 +1,38 @@
-"""Discrete action vocabulary of the joint decision.
+"""Five-kind action vocabulary of the single joint motion policy.
 
-An action is a *choice among declared options*, never a coordinate. Every record
-below carries either an index into an enumerated option list or a small enum
-value; none of them carries a continuous angle, a free point or a free-form
-polygon. That is what keeps the action space enumerable -- and therefore
-maskable, auditable and comparable between decoders.
+The same policy decides, in one rollout:
 
-The vocabulary has two layers, and the layering is deliberate:
+1. ``SELECT_ORGANIZATION`` -- claim an unowned target whole, one of its
+   decompositions, or an adjacent target group as one merged organisation;
+2. ``SELECT_PRIMITIVE`` -- choose area / contour / branch for the draft's
+   current component (different parts can use different primitives);
+3. ``SELECT_GEOMETRY`` -- choose one complete discrete parameter record for the
+   component's chosen primitive;
+4. ``SELECT_NEXT_UNIT`` -- choose one generated, unexecuted slot together with
+   its forward/reverse direction variant (one action token);
+5. ``FINISH`` -- end when every target is owned and every mandatory slot ran.
 
-* **structure actions** (``SELECT_PLAN``, ``SELECT_NEXT_UNIT``) are exactly the
-  actions the existing joint decoder already takes: they commit a plan and mark
-  one geometry slot done. They are the nodes of ``DecisionProblem``, and their
-  legality is ``constraint_manager.allowed_mask`` verbatim.
-* **geometry actions** (``SELECT_ORIENTATION``, ``SELECT_START_SIDE``,
-  ``SELECT_DECOMPOSITION``, ``SELECT_MERGE_GROUP``, ``SELECT_DIRECTION``) choose
-  *which instantiated geometry* a plan is. They are resolved before the
-  structural rollout, because a plan's units are a function of its geometry: the
-  decision "sweep along the long axis" changes the very nodes the structural
-  rollout would then order.
-
-``FINISH_PLAN`` and ``SELECT_PRIMITIVE`` are declared for completeness of the
-vocabulary: ``FINISH_PLAN`` is implicit (a plan is complete when all its slots
-are visited, ``constraint_manager.is_complete``), and ``SELECT_PRIMITIVE`` is the
-family choice that the geometry enumeration already performs when it lists area,
-contour and branch options. Both are present so an audit can name every kind of
-choice, and both report zero *instantiated* actions for the reason stated.
-
-Legality has exactly one implementation. ``action_mask`` delegates to
-``constraint_manager.allowed_mask`` and ``is_complete``; it does not re-derive
-plan/slot/route rules. What it adds is the projection from "legal node" to
-"legal action", which is a relabelling, not a second rule set.
+Once every draft component has primitive + parameters selected, the program is
+instantiated and committed automatically; that commit is not a random action.
+A legal action that is the only candidate is executed with log-probability 0
+and zero entropy (the policy's choice is deterministic there).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class ActionKind(str, Enum):
-    """Every kind of choice the joint decision can make."""
-
-    SELECT_PLAN = "select_plan"
+    SELECT_ORGANIZATION = "select_organization"
     SELECT_PRIMITIVE = "select_primitive"
-    SELECT_ORIENTATION = "select_orientation"
-    SELECT_START_SIDE = "select_start_side"
-    SELECT_DECOMPOSITION = "select_decomposition"
-    SELECT_MERGE_GROUP = "select_merge_group"
+    SELECT_GEOMETRY = "select_geometry"
     SELECT_NEXT_UNIT = "select_next_unit"
-    SELECT_DIRECTION = "select_direction"
-    FINISH_PLAN = "finish_plan"
+    FINISH = "finish"
 
 
-#: Stable index order. Embeddings and one-hot feature columns index by this, so
-#: the order is provenance: appending is fine, reordering is not.
 ACTION_KIND_ORDER: Tuple[str, ...] = tuple(kind.value for kind in ActionKind)
 ACTION_KIND_INDEX: Dict[str, int] = {
     name: index for index, name in enumerate(ACTION_KIND_ORDER)
@@ -72,136 +50,116 @@ def action_kind_index(kind: ActionKind | str) -> int:
 
 @dataclass(frozen=True)
 class ActionPayload:
-    """Base payload: a kind plus the indices/values that identify the choice."""
+    """A kind plus the stable identifiers that name the choice."""
 
     kind: ActionKind
-    #: Target the choice applies to (empty for global actions).
+    #: Stable target/scope identifier the choice applies to.
     target_id: str = ""
-    #: Index into the target's enumerated option list, when the choice is one.
-    option_index: int = -1
-    #: Enum value of the choice, when the choice is a small closed set.
+    #: Stable identifier of a choice within its kind (never a list index).
+    choice_id: str = ""
     value: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
         return {
             "kind": self.kind.value,
             "target_id": str(self.target_id),
-            "option_index": int(self.option_index),
+            "choice_id": str(self.choice_id),
             "value": str(self.value),
         }
 
 
 @dataclass(frozen=True)
-class PlanSelection(ActionPayload):
-    """``SELECT_PLAN``: commit one plan of one group."""
+class OrganizationSelection(ActionPayload):
+    """``SELECT_ORGANIZATION``: whole target, one decomposition, or merge."""
 
-    kind: ActionKind = ActionKind.SELECT_PLAN
-    group_id: str = ""
-    plan_id: str = ""
+    kind: ActionKind = ActionKind.SELECT_ORGANIZATION
+    organization: str = "whole"
+    source_target_ids: Tuple[str, ...] = ()
+    decomposition_id: str = ""
+    merge_id: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
-        return {**super().as_dict(), "group_id": str(self.group_id), "plan_id": str(self.plan_id)}
+        return {
+            **super().as_dict(),
+            "organization": str(self.organization),
+            "source_target_ids": list(self.source_target_ids),
+            "decomposition_id": str(self.decomposition_id),
+            "merge_id": str(self.merge_id),
+        }
 
 
 @dataclass(frozen=True)
 class PrimitiveSelection(ActionPayload):
-    """``SELECT_PRIMITIVE``: choose a primitive family for a target."""
+    """``SELECT_PRIMITIVE``: area / contour / branch for one draft component."""
 
     kind: ActionKind = ActionKind.SELECT_PRIMITIVE
-    family: str = ""
+    component_id: str = ""
+    primitive: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
-        return {**super().as_dict(), "family": str(self.family)}
+        return {
+            **super().as_dict(),
+            "component_id": str(self.component_id),
+            "primitive": str(self.primitive),
+        }
 
 
 @dataclass(frozen=True)
-class OrientationSelection(ActionPayload):
-    """``SELECT_ORIENTATION``: choose one discrete sweep axis."""
+class GeometrySelection(ActionPayload):
+    """``SELECT_GEOMETRY``: one complete discrete parameter record."""
 
-    kind: ActionKind = ActionKind.SELECT_ORIENTATION
-
-    def as_dict(self) -> Dict[str, Any]:
-        return super().as_dict()
-
-
-@dataclass(frozen=True)
-class StartSideSelection(ActionPayload):
-    """``SELECT_START_SIDE``: choose which side the sweep starts on."""
-
-    kind: ActionKind = ActionKind.SELECT_START_SIDE
+    kind: ActionKind = ActionKind.SELECT_GEOMETRY
+    component_id: str = ""
+    primitive: str = ""
+    parameters: Dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, Any]:
-        return super().as_dict()
-
-
-@dataclass(frozen=True)
-class DecompositionSelection(ActionPayload):
-    """``SELECT_DECOMPOSITION``: choose a region organisation."""
-
-    kind: ActionKind = ActionKind.SELECT_DECOMPOSITION
-
-    def as_dict(self) -> Dict[str, Any]:
-        return super().as_dict()
-
-
-@dataclass(frozen=True)
-class MergeGroupSelection(ActionPayload):
-    """``SELECT_MERGE_GROUP``: choose to sweep several targets as one."""
-
-    kind: ActionKind = ActionKind.SELECT_MERGE_GROUP
-    merge_group: Tuple[str, ...] = ()
-
-    def as_dict(self) -> Dict[str, Any]:
-        return {**super().as_dict(), "merge_group": list(self.merge_group)}
+        return {
+            **super().as_dict(),
+            "component_id": str(self.component_id),
+            "primitive": str(self.primitive),
+            "parameters": dict(self.parameters),
+        }
 
 
 @dataclass(frozen=True)
 class NextUnitSelection(ActionPayload):
-    """``SELECT_NEXT_UNIT``: the structural action of the joint decoder."""
+    """``SELECT_NEXT_UNIT``: one generated slot with its direction variant."""
 
     kind: ActionKind = ActionKind.SELECT_NEXT_UNIT
-    node_index: int = -1
+    slot_id: str = ""
+    plan_id: str = ""
+    geometry_unit_id: str = ""
+    variant_id: str = ""
     unit_id: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
         return {
             **super().as_dict(),
-            "node_index": int(self.node_index),
+            "slot_id": str(self.slot_id),
+            "plan_id": str(self.plan_id),
+            "geometry_unit_id": str(self.geometry_unit_id),
+            "variant_id": str(self.variant_id),
             "unit_id": str(self.unit_id),
         }
 
 
 @dataclass(frozen=True)
-class DirectionSelection(ActionPayload):
-    """``SELECT_DIRECTION``: forward or reverse for one geometry slot."""
+class FinishSelection(ActionPayload):
+    """``FINISH``: legal only when every target is owned and every slot ran."""
 
-    kind: ActionKind = ActionKind.SELECT_DIRECTION
-    geometry_unit_id: str = ""
-
-    def as_dict(self) -> Dict[str, Any]:
-        return {**super().as_dict(), "geometry_unit_id": str(self.geometry_unit_id)}
-
-
-@dataclass(frozen=True)
-class FinishPlan(ActionPayload):
-    """``FINISH_PLAN``: no explicit action; completion is a predicate."""
-
-    kind: ActionKind = ActionKind.FINISH_PLAN
+    kind: ActionKind = ActionKind.FINISH
 
     def as_dict(self) -> Dict[str, Any]:
         return super().as_dict()
 
 
 _PAYLOAD_FOR_KIND = {
-    ActionKind.SELECT_PLAN: PlanSelection,
+    ActionKind.SELECT_ORGANIZATION: OrganizationSelection,
     ActionKind.SELECT_PRIMITIVE: PrimitiveSelection,
-    ActionKind.SELECT_ORIENTATION: OrientationSelection,
-    ActionKind.SELECT_START_SIDE: StartSideSelection,
-    ActionKind.SELECT_DECOMPOSITION: DecompositionSelection,
-    ActionKind.SELECT_MERGE_GROUP: MergeGroupSelection,
+    ActionKind.SELECT_GEOMETRY: GeometrySelection,
     ActionKind.SELECT_NEXT_UNIT: NextUnitSelection,
-    ActionKind.SELECT_DIRECTION: DirectionSelection,
-    ActionKind.FINISH_PLAN: FinishPlan,
+    ActionKind.FINISH: FinishSelection,
 }
 
 
@@ -211,7 +169,7 @@ def payload_class(kind: ActionKind):
 
 @dataclass(frozen=True)
 class Action:
-    """One instantiated action: an identity plus its serialisable payload."""
+    """One instantiated action: a stable id plus its serialisable payload."""
 
     index: int
     payload: ActionPayload
@@ -224,13 +182,17 @@ class Action:
     def target_id(self) -> str:
         return self.payload.target_id
 
+    @property
+    def choice_id(self) -> str:
+        return self.payload.choice_id
+
     def as_dict(self) -> Dict[str, Any]:
         return {"index": int(self.index), **self.payload.as_dict()}
 
 
 @dataclass(frozen=True)
 class ActionSpace:
-    """The legal actions of one problem at one point, grouped by kind."""
+    """The legal actions of one rollout state, in deterministic order."""
 
     actions: Tuple[Action, ...]
 
@@ -247,23 +209,11 @@ class ActionSpace:
         return {kind: tuple(items) for kind, items in grouped.items()}
 
     def kind_counts(self) -> Dict[str, int]:
-        return {
-            kind: len(items) for kind, items in self.by_kind().items()
-        }
+        return {kind: len(items) for kind, items in self.by_kind().items()}
 
     def of_kind(self, kind: ActionKind | str) -> Tuple[Action, ...]:
         value = kind.value if isinstance(kind, ActionKind) else str(kind)
         return self.by_kind().get(value, ())
-
-    def indices_of_kind(self, kind: ActionKind | str) -> Tuple[int, ...]:
-        return tuple(action.index for action in self.of_kind(kind))
-
-    def find(self, kind: ActionKind, **attributes) -> Tuple[Action, ...]:
-        matches = []
-        for action in self.of_kind(kind):
-            if all(getattr(action.payload, name, None) == value for name, value in attributes.items()):
-                matches.append(action)
-        return tuple(matches)
 
     def as_dict(self) -> Dict[str, Any]:
         return {

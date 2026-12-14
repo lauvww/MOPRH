@@ -24,12 +24,13 @@ if str(_REPO_ROOT) not in sys.path:
 
 from cleaning.configuration import load_representation_settings  # noqa: E402
 from cleaning.contracts.pose import Pose  # noqa: E402
-from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline  # noqa: E402
-from cleaning.decision.baselines.joint_cost import JointCostBaseline  # noqa: E402
 from cleaning.decision.cost_model import load_execution_cost_model  # noqa: E402
 from cleaning.decision.evaluator import evaluate_decision  # noqa: E402
 from cleaning.decision.models.rrnco.model import RrncoDecisionModel  # noqa: E402
-from cleaning.decision.problem_builder import build_decision_problem  # noqa: E402
+from cleaning.decision.problem_builder import (  # noqa: E402
+    build_decision_problem,
+    materialize_decision_problem,
+)
 from cleaning.decision.validator import validate_decision  # noqa: E402
 from cleaning.interfaces.candidate_task_set_io import (  # noqa: E402
     load_candidate_task_set,
@@ -38,27 +39,17 @@ from cleaning.interfaces.candidate_task_set_io import (  # noqa: E402
 from cleaning.representation.pipeline import build_candidate_task_set  # noqa: E402
 from cleaning.trajectory.route_exporter import export_trajectory  # noqa: E402
 
-_MODELS = {
-    "declared_geometry": DeclaredGeometryBaseline,
-    "joint_cost": JointCostBaseline,
-    "rrnco": RrncoDecisionModel,
-}
-
-
 def _decision_model(name: str, adapter=None):
-    """Build a decision model by name, optionally attaching a trained adapter.
+    """Build the single joint motion model, optionally attaching an adapter.
 
-    An adapter only means anything together with the frozen network it was
-    trained against, so the base-sha256 check happens while loading, not later.
+    ``name`` is kept for CLI compatibility and must be ``rrnco``; the old fixed
+    geometry baselines are no longer reachable from ``main.py plan``.
     """
 
-    if adapter is None:
-        return _MODELS[name]()
     if name != "rrnco":
-        raise ValueError(
-            f"--adapter only applies to the rrnco model; got --model {name}. "
-            "A baseline has no adapter to attach."
-        )
+        raise ValueError(f"main.py plan only supports the MORPH joint policy; got {name!r}")
+    if adapter is None:
+        return RrncoDecisionModel()
     from cleaning.decision.models.rrnco.loader import load_policy
     from cleaning.decision.training.checkpoint import load_adapter_checkpoint
 
@@ -69,7 +60,7 @@ def _decision_model(name: str, adapter=None):
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="prism",
+        prog="morph",
         description="Represent a final cleaning mask, then jointly plan its route.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -89,12 +80,9 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--output", required=True, type=Path, help="output route .json")
     plan.add_argument(
         "--model",
-        choices=sorted(_MODELS),
+        choices=["rrnco"],
         default="rrnco",
-        help=(
-            "decision model (default: the joint neural model). A missing or "
-            "unverifiable checkpoint is an error, never a silent fallback to a baseline."
-        ),
+        help="the single MORPH joint motion policy (the only plan model)",
     )
     plan.add_argument(
         "--initial-pose",
@@ -109,8 +97,8 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "trained adapter checkpoint (rrnco only). Its base sha256 must match the "
-            "pinned checkpoint; a mismatch is an error, not a silent fallback."
+            "trained adapter checkpoint (morph/joint-motion-policy/1 only). Its base "
+            "sha256 must match the pinned checkpoint."
         ),
     )
 
@@ -188,8 +176,9 @@ def _plan(args) -> int:
     initial_pose = Pose(*args.initial_pose) if args.initial_pose is not None else None
     problem = build_decision_problem(task_set, cost_model, initial_pose=initial_pose)
     decision = _decision_model(args.model, getattr(args, "adapter", None)).solve(problem)
-    validate_decision(problem, decision)
-    decision.cost_breakdown = evaluate_decision(problem, decision)
+    final_problem = materialize_decision_problem(problem, decision)
+    validate_decision(final_problem, decision)
+    decision.cost_breakdown = evaluate_decision(final_problem, decision)
     payload = export_trajectory(
         task_set, decision, initial_pose=initial_pose, cost_model=cost_model
     )
@@ -203,8 +192,10 @@ def _plan(args) -> int:
                 "task_id": task_set.task_id,
                 "selected_plans": len(decision.selected_plan_ids),
                 "selected_units": len(decision.selected_unit_ids),
+                "selected_programs": len(decision.motion_programs),
                 "legal": decision.legal,
                 "total_s": decision.cost_breakdown.get("total_s"),
+                "units": len(final_problem.nodes),
                 "adapter": (
                     None
                     if getattr(decision, "metadata", {}).get("decision_audit", {}).get("adapter") is None
@@ -240,8 +231,6 @@ def _train(args) -> int:
                     "split": "test",
                     "instances": summary["instances"],
                     "mean_total_s": summary["mean_total_s"],
-                    "mean_joint_cost_reference_s": summary["mean_joint_cost_reference_s"],
-                    "paired_difference_mean_s": summary["paired_difference_mean_s"],
                     "feasibility_rate": summary["feasibility_rate"],
                     "checkpoint": str(args.evaluate_test_only),
                 },
@@ -281,8 +270,6 @@ def _train(args) -> int:
                     "split": "test",
                     "instances": summary["instances"],
                     "mean_total_s": summary["mean_total_s"],
-                    "mean_joint_cost_reference_s": summary["mean_joint_cost_reference_s"],
-                    "paired_difference_mean_s": summary["paired_difference_mean_s"],
                     "feasibility_rate": summary["feasibility_rate"],
                 },
                 ensure_ascii=False,

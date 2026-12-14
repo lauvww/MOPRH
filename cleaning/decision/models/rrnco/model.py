@@ -1,42 +1,38 @@
-"""The single RRNCO decision model: load, decode one joint decision, audit it.
+"""The single RRNCO decision model: one joint rollout, one result.
 
-``solve`` is a pure function of the ``DecisionProblem``:
+``solve(problem)`` runs the single joint motion policy greedily:
 
-1. gate plans and index the structure with :mod:`constraint_manager`;
-2. encode once with the frozen network plus the trained adapter;
-3. autoregressively decode plans, direction variants and order together;
-4. optionally refine only the *order* of the decoded selection
-   (``refine_order``, default on, the same post-pass the cost baseline uses);
-5. build a ``DecisionResult``, then let ``validate_decision`` judge it and
-   ``evaluate_decision`` recompute its cost independently.
+1. encode the static declaration graph once (frozen encoder + trained adapter);
+2. create one independent :class:`PlanningContext` for this solve;
+3. run the *same* ``policy.rollout`` the trainer and validation use, with
+   ``sample=False``;
+4. build the ``DecisionResult`` from the context's committed programs and real
+   executed units;
+5. materialise the final evaluation problem from the result's real generated
+   plans; validate and evaluate it.
 
-No fallback exists. A missing or mismatched checkpoint, a missing feature scale
-or an exhausted mask raises, because a decision attributed to this model must be
-its own.
+No fallback, no post-hoc ``improve_order``: the rollout's own action sequence
+*is* the execution order.
 """
 
 from __future__ import annotations
 
 import time
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from ...constraint_manager import (
-    NoFeasibleDecisionError,
-    build_plan_structure,
-    coverage_shortfall,
-)
-from ...contracts.decision_result import DecisionResult
-from ...evaluator import evaluate_decision
-from ...route_refinement import improve_order
 from ...model_interface import DecisionModel
+from ...problem_builder import materialize_decision_problem
+from ...evaluator import evaluate_decision
 from ...validator import validate_decision
+from ...constraint_manager import NoFeasibleDecisionError
 from .loader import LoadReport, load_policy
 
 
 class RrncoDecisionModel(DecisionModel):
-    """Joint plan/variant/order decision by one autoregressive neural policy."""
+    """Single joint policy deciding organisation, primitives, geometry,
+    direction and execution order in one rollout."""
 
-    model_id = "rrnco/joint-decoder/1"
+    model_id = "rrnco/joint-motion-policy/1"
 
     def __init__(
         self,
@@ -46,12 +42,9 @@ class RrncoDecisionModel(DecisionModel):
         temperature: float = 1.0,
         sample: bool = False,
         freeze_pretrained: bool = True,
-        refine_order: bool = True,
         policy=None,
         report: Optional[LoadReport] = None,
         adapter_metadata=None,
-        geometry=None,
-        instantiated_plans=None,
     ) -> None:
         if policy is None:
             policy, report = load_policy(
@@ -65,113 +58,49 @@ class RrncoDecisionModel(DecisionModel):
         self.seed = int(seed)
         self.temperature = float(temperature)
         self.sample = bool(sample)
-        self.refine_order = bool(refine_order)
-        #: Optional parametric geometry bundle. ``None`` reproduces the
-        #: pre-extension decoder exactly.
-        self.geometry = geometry
-        #: Plans instantiated from the parametric records, keyed by plan id.
-        self.instantiated_plans: Dict[str, Any] = dict(instantiated_plans or {})
 
-    def with_geometry(self, bundle, *, instantiated_plans=None) -> "RrncoDecisionModel":
-        """A copy of this model that also decides parametric geometry.
-
-        A *copy* rather than a mutation: a model instance's behaviour is part of
-        its identity, and a solver that silently grew a second mode depending on
-        when its attribute was set would be unauditable.
-        """
-
-        return RrncoDecisionModel(
-            policy=self.policy,
-            report=self.report,
-            adapter_metadata=self.adapter_metadata,
-            seed=self.seed,
-            temperature=self.temperature,
-            sample=self.sample,
-            freeze_pretrained=False,
-            refine_order=self.refine_order,
-            geometry=bundle,
-            instantiated_plans=(
-                dict(self.instantiated_plans)
-                if instantiated_plans is None
-                else dict(instantiated_plans)
-            ),
-        )
-    # -- inference ------------------------------------------------------------
-
-    def solve(self, problem) -> DecisionResult:
+    def solve(self, problem) -> Dict[str, Any] | Any:
         started = time.perf_counter()
-        structure = build_plan_structure(problem)
-        encoded = self.policy.prepare(problem, structure, seed=self.seed, grad=False)
-        try:
-            state, log_probability, actions = self.policy.rollout(
+        encoded = self.policy.encode_static(problem, seed=self.seed, grad=False)
+        import torch
+
+        with torch.no_grad():
+            result_bundle = self.policy.rollout(
                 problem,
-                structure,
                 encoded,
                 sample=self.sample,
                 temperature=self.temperature,
+                generator=self.policy.action_generator(self.seed) if self.sample else None,
+                seed=self.seed,
+                collect_stats=True,
             )
-        except ValueError as exc:
+        context = result_bundle["context"]
+        decision = build_decision_result(problem, context, model_id=self.model_id)
+        final_problem = materialize_decision_problem(problem, decision)
+        validate_decision(final_problem, decision)
+        if not decision.legal:
             raise NoFeasibleDecisionError(
-                "the joint decoder reached a dead end under the declared masks: "
-                f"{exc}"
-            ) from exc
-
-        refinements = 0
-        if self.refine_order:
-            state, refinements = improve_order(problem, state)
-
-        order = [problem.nodes[index].unit_id for index in state.order]
-        result = DecisionResult(
-            task_id=problem.task_id,
-            selected_plan_ids=[structure.plan_ids[index] for index in state.chosen],
-            selected_unit_ids=list(order),
-            selected_variant_ids={
-                problem.nodes[index].unit_id: problem.nodes[index].variant_id
-                for index in state.order
-            },
-            execution_order=list(order),
-            model_id=self.model_id,
-        )
-        validate_decision(problem, result)
-        if not result.legal:
-            raise NoFeasibleDecisionError(
-                "the decoder produced a decision the contract rejects: "
-                + "; ".join(result.failure_reasons)
+                "the joint policy produced a decision the contract rejects: "
+                + "; ".join(decision.failure_reasons)
             )
-        result.cost_breakdown = evaluate_decision(problem, result)
-        if abs(result.cost_breakdown["total_s"] - state.cost) > 1e-6:
+        decision.cost_breakdown = evaluate_decision(final_problem, decision)
+        if abs(decision.cost_breakdown["total_s"] - context.cost_s) > 1e-6:
             raise ValueError(
-                "decoder's accumulated cost disagrees with independent evaluation: "
-                f"{state.cost} vs {result.cost_breakdown['total_s']}"
+                "the rollout's accumulated cost disagrees with independent evaluation: "
+                f"{context.cost_s} vs {decision.cost_breakdown['total_s']}"
             )
-
-        result.metadata["decision_audit"] = self._audit(
-            problem, structure, state, actions, log_probability, result
-        )
-        result.metadata["decision_audit"]["search"]["order_refinements"] = refinements
-        result.metadata["solve_time_s"] = time.perf_counter() - started
-        return result
-    def _audit(self, problem, structure, state, actions, log_probability, result) -> Dict[str, object]:
-        groups = {}
-        for index, plan_index in enumerate(state.chosen):
-            group = structure.catalog.groups[index]
-            groups[group.group_id] = {
-                "target_id": group.target_id,
-                "selected_plan_id": structure.plan_ids[plan_index],
-                "offered_plan_ids": [option.plan_id for option in group.options],
-            }
-        return {
+        decision.metadata["decision_audit"] = {
             "model_id": self.model_id,
-            "selected_plans": groups,
-            "selected_variants": dict(result.selected_variant_ids),
-            "execution_order": list(result.execution_order),
-            "search": {
-                "kind": "autoregressive_joint_rollout",
-                "actions": len(actions),
-                "temperature": self.temperature,
-                "sample": self.sample,
-                "seed": self.seed,
-                "policy_log_probability": float(log_probability),
+            "actions": len(result_bundle["actions"]),
+            "decision_steps": result_bundle["decision_steps"],
+            "action_counts": dict(result_bundle.get("action_counts", {})),
+            "logp_by_kind": dict(result_bundle.get("logp_by_kind", {})),
+            "policy_log_probability": float(result_bundle["log_probability"]),
+            "programs": sorted(context.programs),
+            "slots": list(context.slot_order),
+            "coverage_shortfall_px": {
+                key: int(value.get("coverage_shortfall_px", 0))
+                for key, value in (decision.coverage_status or {}).items()
             },
             "checkpoint": {
                 "sha256": self.report.checkpoint_sha256,
@@ -187,7 +116,7 @@ class RrncoDecisionModel(DecisionModel):
                 None
                 if self.adapter_metadata is None
                 else {
-                    "format": "prism/rrnco-adapter/1",
+                    "format": "morph/joint-motion-policy/1",
                     "epoch": int(self.adapter_metadata.epoch),
                     "base_checkpoint_sha256": self.adapter_metadata.base_checkpoint_sha256,
                     "dataset_manifest_hash": self.adapter_metadata.dataset_manifest_hash,
@@ -195,7 +124,117 @@ class RrncoDecisionModel(DecisionModel):
                     "random_seed": int(self.adapter_metadata.random_seed),
                 }
             ),
-            "rejected_plans": dict(structure.catalog.rejected),
-            "coverage_shortfall_px": coverage_shortfall(problem, result),
             "optimality_proven": False,
+            "solve_time_s": time.perf_counter() - started,
         }
+        return decision
+
+
+def build_decision_result(problem, context, *, model_id: str):
+    """Turn a finished rollout context into the contract result."""
+
+    from ...contracts.decision_result import DecisionResult
+    from ...contracts.motion_program import ProgramSpec, ComponentSpec
+
+    order: List[str] = list(context.executed_unit_ids)
+    selected_plan_ids: List[str] = []
+    selected_variants: Dict[str, str] = {}
+    primitive_types: Dict[str, str] = {}
+    directions: Dict[str, str] = {}
+    geometry_parameters: Dict[str, dict] = {}
+    decompositions: Dict[str, str] = {}
+    merged_groups: List[List[str]] = []
+    references: Dict[str, dict] = {}
+    motion_programs: List[Any] = []
+    generated_plans: Dict[str, Any] = {}
+    executed_slots: List[str] = []
+    for slot_id in context.slot_order:
+        slot = context.slots[slot_id]
+        if slot.executed_variant is None:
+            continue
+        node = slot.variants[slot.executed_variant]
+        executed_slots.append(slot_id)
+        selected_variants[node.unit_id] = str(node.variant_id)
+        primitive_types[node.unit_id] = str(node.primitive_family)
+        directions[node.unit_id] = str(node.motion_direction)
+        if slot.plan_id not in selected_plan_ids:
+            selected_plan_ids.append(slot.plan_id)
+    for program_id in sorted(context.programs):
+        program = context.programs[program_id]
+        generated_plans[program_id] = program
+        component_specs = []
+        for component in program.components:
+            plan = component.plan
+            component_specs.append(
+                ComponentSpec(
+                    component_id=component.component_id,
+                    organization=str(component.parameters.get("organization", "whole")),
+                    target_ids=tuple(component.target_ids),
+                    primitive=component.primitive,
+                    parameters=dict(component.parameters),
+                    decomposition=str(component.parameters.get("decomposition", "")),
+                    part_id=str(component.parameters.get("part_id", "")),
+                )
+            )
+        motion_programs.append(
+            ProgramSpec(
+                program_id=program.program_id,
+                organization=program.organization,
+                source_target_ids=tuple(program.source_target_ids),
+                decomposition=program.decomposition or None,
+                components=tuple(component_specs),
+            )
+        )
+        references[program_id] = {
+            "program_id": program.program_id,
+            "organization": program.organization,
+            "source_target_ids": list(program.source_target_ids),
+            "decomposition": program.decomposition,
+            "components": [
+                {
+                    "component_id": component.component_id,
+                    "source_target_ids": list(component.target_ids),
+                    "organization": str(component.parameters.get("organization", "whole")),
+                    "primitive": component.primitive,
+                    "parameters": dict(component.parameters),
+                    "decomposition": str(component.parameters.get("decomposition", "")),
+                    "part_id": str(component.parameters.get("part_id", "")),
+                }
+                for component in program.components
+            ],
+            "tool_profile": dict(program.tool_profile),
+        }
+        for component in program.components:
+            key = component.plan.plan_id
+            geometry_parameters[key] = {
+                "component_id": component.component_id,
+                "primitive": component.primitive,
+                "parameters": dict(component.parameters),
+            }
+        if program.decomposition:
+            for target_id in program.source_target_ids:
+                decompositions[str(target_id)] = str(program.decomposition)
+        if program.organization == "merge":
+            group = [str(item) for item in program.source_target_ids]
+            if group not in merged_groups:
+                merged_groups.append(group)
+    from ...contracts.decision_result import DecisionResult
+
+    return DecisionResult(
+        task_id=problem.task_id,
+        selected_plan_ids=selected_plan_ids,
+        selected_unit_ids=list(order),
+        selected_variant_ids=selected_variants,
+        execution_order=list(order),
+        model_id=model_id,
+        selected_primitive_types=primitive_types,
+        geometry_parameters=geometry_parameters,
+        selected_decompositions=decompositions,
+        merged_target_groups=merged_groups,
+        motion_directions=directions,
+        generated_geometry_reference=references,
+        action_sequence_audit=list(context.executed_actions),
+        motion_programs=motion_programs,
+        generated_plans=generated_plans,
+        executed_slots=executed_slots,
+    )

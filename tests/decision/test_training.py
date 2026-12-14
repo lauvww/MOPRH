@@ -1,16 +1,16 @@
-"""Adapter-only training: rewards, group split, freeze guard, checkpoint hygiene.
+"""Adapter-only training: rewards, split, freeze guard, checkpoint hygiene.
 
 The instances are tiny on purpose. Each test isolates one rule of the training
-contract, and every one of them is cheap enough to run in the normal suite:
+contract:
 
-1. the reward is the cost relative to the reference, and it is not the cost;
+1. group-relative advantages use complete route costs and add to zero;
 2. a group with no spread contributes nothing -- and does not produce NaN;
 3. an illegal rollout is dropped, not punished;
 4. the split never puts one scene group on two sides;
-5. the optimiser only contains ``adapter.*``, and only 22,530 parameters;
-6. pretrained weights are proven unmoved and unmoved-gradiented;
-7. an adapter checkpoint round-trips and refuses a different base checkpoint;
-8. the entropy coefficient and temperature decay are linear and floor at 0.
+5. the optimiser only contains ``adapter.*`` and its count is derived;
+6. the freeze guard detects movement / pretrained gradients;
+7. a ``morph/joint-motion-policy/1`` checkpoint round-trips and binds its base;
+8. the entropy coefficient and temperature decay are linear.
 """
 
 from __future__ import annotations
@@ -33,12 +33,10 @@ from cleaning.decision.cost_model import ExecutionCostModel
 from cleaning.decision.problem_builder import build_decision_problem
 from cleaning.decision.training.reward import (
     MIN_COST_SPREAD_S,
-    ReferenceCostCache,
     RewardError,
     build_loss,
     entropy_coefficient,
     group_advantages,
-    relative_reward,
     sampling_temperature,
 )
 
@@ -100,7 +98,7 @@ def _problem(*, plans=2):
             )
         )
     task_set = CandidateTaskSet(
-        schema_version="candidate-task-set/2.0",
+        schema_version="candidate-task-set/2.1",
         task_id="training-toy",
         coordinate_frame="image_pixels",
         tool_profile={
@@ -131,69 +129,53 @@ def _problem(*, plans=2):
 # ---------------------------------------------------------------------------
 
 
-def test_reward_is_relative_to_the_reference_not_the_raw_cost():
-    assert relative_reward(100.0, 90.0) == pytest.approx(0.1)
-    assert relative_reward(100.0, 110.0) == pytest.approx(-0.1)
-    assert relative_reward(100.0, 100.0) == pytest.approx(0.0)
-    # Scale-free: doubling both sides leaves the reward unchanged.
-    assert relative_reward(200.0, 180.0) == pytest.approx(relative_reward(100.0, 90.0))
-    with pytest.raises(RewardError, match="positive and finite"):
-        relative_reward(0.0, 1.0)
-    with pytest.raises(RewardError, match="finite"):
-        relative_reward(1.0, float("nan"))
+def test_group_advantages_use_complete_costs_and_sum_to_zero():
+    advantages = group_advantages([100.0, 90.0, 110.0], [True, True, True])
+    assert not advantages.skipped
+    assert sum(advantages.advantages) == pytest.approx(0.0, abs=1e-9)
+    assert advantages.advantages[1] > advantages.advantages[0] > advantages.advantages[2]
+    assert advantages.mean_cost_s == pytest.approx(100.0)
+    equal = group_advantages([100.0, 100.0, 100.0], [True, True, True])
+    assert equal.skipped is True
+    assert equal.advantages == [0.0, 0.0, 0.0]
+    with pytest.raises(RewardError):
+        group_advantages([1.0], [True, False])
 
 
 def test_group_advantages_are_standardised_inside_the_group():
     costs = [90.0, 95.0, 100.0, 105.0]
-    actions = [[0, 1], [0, 1, 2], [1, 0, 2], [2, 0, 1]]
-    result = group_advantages(costs, [True] * 4, actions, reference_cost_s=100.0)
+    result = group_advantages(costs, [True] * 4)
     assert not result.skipped
-    assert result.rewards[0] == pytest.approx(0.10)
-    assert result.rewards[2] == pytest.approx(0.0)
     mean = sum(result.advantages) / len(result.advantages)
     assert mean == pytest.approx(0.0, abs=1e-9)
-    # Cheaper than reference => positive advantage, dearer => negative.
+    # Cheaper than the group mean => positive advantage, dearer => negative.
     assert result.advantages[0] > 0 > result.advantages[3]
     assert result.cost_spread_s == pytest.approx(15.0)
 
 
 def test_a_group_with_no_spread_is_skipped_and_never_produces_nan():
-    identical_costs = [100.0, 100.0, 100.0]
-    distinct_actions = [[0, 1], [0, 1, 2], [1, 0]]
-    same_cost = group_advantages(
-        identical_costs, [True] * 3, distinct_actions, reference_cost_s=100.0
-    )
+    same_cost = group_advantages([100.0, 100.0, 100.0], [True] * 3)
     assert same_cost.skipped
     assert "spread" in same_cost.reason
     assert all(value == 0.0 for value in same_cost.advantages)
 
-    spread_costs = [100.0, 100.0 + MIN_COST_SPREAD_S / 2.0, 100.0]
     tiny = group_advantages(
-        spread_costs, [True] * 3, distinct_actions, reference_cost_s=100.0
+        [100.0, 100.0 + MIN_COST_SPREAD_S / 2.0, 100.0], [True] * 3
     )
     assert tiny.skipped
-
-    same_actions = group_advantages(
-        [90.0, 95.0, 100.0], [True] * 3, [[0, 1]] * 3, reference_cost_s=100.0
-    )
-    assert same_actions.skipped
-    assert "same action sequence" in same_actions.reason
-    for value in same_actions.advantages:
+    for value in tiny.advantages:
         assert math.isfinite(value)
 
 
 def test_an_illegal_rollout_is_dropped_not_punished():
     costs = [90.0, float("nan"), 100.0]
     legal = [True, False, True]
-    actions = [[0, 1], [], [1, 0]]
-    result = group_advantages(costs, legal, actions, reference_cost_s=100.0)
+    result = group_advantages(costs, legal)
     assert not result.skipped
     assert result.legal_count == 2
     assert result.advantages[1] == 0.0
-    assert math.isnan(result.rewards[1])
 
-    # Fewer than two legal samples is not enough to standardise against.
-    one_legal = group_advantages(costs, [True, False, False], actions, reference_cost_s=100.0)
+    one_legal = group_advantages(costs, [True, False, False])
     assert one_legal.skipped
     assert all(value == 0.0 for value in one_legal.advantages)
 
@@ -281,7 +263,6 @@ def test_a_pretrained_gradient_is_a_hard_error():
 def test_the_optimiser_holds_exactly_the_declared_adapter():
     from cleaning.decision.models.rrnco.loader import load_policy
     from cleaning.decision.training.policy_gradient import (
-        ADAPTER_PARAMETER_COUNT,
         AdamWSettings,
         adapter_optimizer,
     )
@@ -292,7 +273,7 @@ def test_the_optimiser_holds_exactly_the_declared_adapter():
         parameter for group in optimizer.param_groups for parameter in group["params"]
     ]
     assert len(parameters) == len(policy.adapter_parameters())
-    assert sum(parameter.numel() for parameter in parameters) == ADAPTER_PARAMETER_COUNT
+    assert sum(parameter.numel() for parameter in parameters) == policy.adapter_parameter_count()
     assert all(parameter.requires_grad for parameter in parameters)
 
 
@@ -413,7 +394,10 @@ def _synthetic_corpus(tmp_path, groups):
     import json
 
     (tmp_path / "MANIFEST.json").write_text(
-        json.dumps({"instances": instances}, indent=2), encoding="utf-8"
+        json.dumps(
+            {"schema": "morph-planning-input/1", "instances": instances}, indent=2
+        ),
+        encoding="utf-8",
     )
     return tmp_path
 
@@ -505,17 +489,6 @@ def test_a_corpus_hash_mismatch_is_refused(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_the_reference_cost_is_solved_once_per_problem():
-    problem = _problem()
-    cache = ReferenceCostCache()
-    first = cache.get("toy", problem)
-    assert first > 0.0
-    assert "toy" in cache and len(cache) == 1
-    second = cache.get("toy", problem)
-    assert second == first
-    assert len(cache) == 1
-
-
 # ---------------------------------------------------------------------------
 # The trained adapter must be attachable at inference, not just inspectable
 # ---------------------------------------------------------------------------
@@ -549,35 +522,6 @@ def _cli_adapter(tmp_path):
     return path
 
 
-def test_cli_attaches_a_matching_adapter(tmp_path):
-    from main import main as cli
-
-    adapter = _cli_adapter(tmp_path)
-    task = tmp_path / "task.json"
-    route = tmp_path / "route.json"
-    assert cli(
-        [
-            "represent",
-            "--input",
-            str(REPO_ROOT / "tests" / "fixtures" / "golden_00c1387" / "masks" / "val/001-20260526.png"),
-            "--output",
-            str(task),
-        ]
-    ) == 0
-    assert cli(
-        ["plan", "--input", str(task), "--output", str(route), "--adapter", str(adapter)]
-    ) == 0
-    import json
-
-    payload = json.loads(route.read_text(encoding="utf-8"))
-    audit = payload["decision"]["metadata"]["decision_audit"]
-    assert audit["adapter"]["epoch"] == 3
-    assert audit["adapter"]["base_checkpoint_sha256"] == (
-        "0775f27aeb2abfb80ca19cd6365ce887fb71c2f925da247988f171b1fcff1cd3"
-    )
-    assert audit["optimality_proven"] is False
-
-
 def test_cli_refuses_an_adapter_whose_base_differs(tmp_path):
     import torch
 
@@ -591,6 +535,5 @@ def test_cli_refuses_an_adapter_whose_base_differs(tmp_path):
 
     with pytest.raises(CheckpointCompatibilityError, match="cannot be attached"):
         _decision_model("rrnco", adapter=adapter)
-    # And a baseline has no adapter surface at all.
-    with pytest.raises(ValueError, match="only applies to the rrnco model"):
+    with pytest.raises(ValueError, match="only supports the MORPH joint policy"):
         _decision_model("joint_cost", adapter=adapter)

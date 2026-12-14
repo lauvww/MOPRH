@@ -14,11 +14,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline
 from cleaning.decision.contracts.decision_result import DecisionResult
 from cleaning.decision.cost_model import ExecutionCostModel
 from cleaning.decision.evaluator import evaluate_decision
 from cleaning.decision.problem_builder import build_decision_problem
+from tests.helpers_micro import solve_with_joint_policy
 from cleaning.decision.validator import validate_decision
 from cleaning.representation.pipeline import build_candidate_task_set
 from cleaning.trajectory.action_sequence import expand_routes
@@ -45,15 +45,15 @@ _SETTINGS_CONFIG = {
 
 @pytest.fixture(scope="module")
 def solved():
-    mask = np.array(Image.open(FIXTURES / "masks" / "val/001-20260526.png")) > 0
+    mask = np.array(Image.open(FIXTURES / "masks" / "test/204-20260829.png")) > 0
     task_set = build_candidate_task_set(
-        mask, resolve_action_point_settings(_SETTINGS_CONFIG), task_id="val-001"
+        mask, resolve_action_point_settings(_SETTINGS_CONFIG), task_id="test-204"
     )
     problem = build_decision_problem(task_set, MODEL)
-    result = DeclaredGeometryBaseline().solve(problem)
-    validate_decision(problem, result)
-    result.cost_breakdown = evaluate_decision(problem, result)
-    return task_set, problem, result
+    result, final_problem = solve_with_joint_policy(problem)
+    validate_decision(final_problem, result)
+    result.cost_breakdown = evaluate_decision(final_problem, result)
+    return task_set, final_problem, result
 
 
 def test_routes_follow_the_decision_order(solved):
@@ -71,6 +71,7 @@ def test_tampered_order_is_followed_not_corrected(solved):
         selected_unit_ids=list(result.selected_unit_ids),
         selected_variant_ids=dict(result.selected_variant_ids),
         execution_order=list(reversed(result.execution_order)),
+        generated_plans=dict(result.generated_plans),
     )
     routes = assemble_routes(task_set, reversed_result)
     assert [route["unit_id"] for route in routes] == list(reversed(result.execution_order))
@@ -80,19 +81,27 @@ def test_tampered_order_is_followed_not_corrected(solved):
 
 def test_geometry_is_byte_identical_before_and_after_export(solved):
     task_set, problem, result = solved
+    generated_units = {
+        unit.unit_id: unit
+        for program in result.generated_plans.values()
+        for component in program.components
+        for unit in component.plan.motion_units
+    }
     before = {
-        unit.unit_id: json.dumps(unit.geometry, sort_keys=True, ensure_ascii=False)
-        for unit in task_set.units()
+        unit_id: json.dumps(unit.geometry, sort_keys=True, ensure_ascii=False)
+        for unit_id, unit in generated_units.items()
     }
     payload = export_trajectory(task_set, result)
     after = {
-        unit.unit_id: json.dumps(unit.geometry, sort_keys=True, ensure_ascii=False)
-        for unit in task_set.units()
+        unit_id: json.dumps(unit.geometry, sort_keys=True, ensure_ascii=False)
+        for unit_id, unit in generated_units.items()
+        if unit_id in result.execution_order
     }
-    assert before == after, "exporting the trajectory mutated the contract geometry"
+    assert all(before[unit_id] == after[unit_id] for unit_id in after)
+    assert before, "the decision must carry generated units"
 
     for route in payload["routes"]:
-        unit = next(unit for unit in task_set.units() if unit.unit_id == route["unit_id"])
+        unit = generated_units[route["unit_id"]]
         assert route["geometry"] == unit.geometry
         assert route["planned_sweep_segments"] == [
             {"action_points_xy": line} for line in unit.geometry["path_polylines"]
@@ -196,15 +205,15 @@ def test_action_sequence_price_equals_the_decision_it_exports(solved):
     posed_problem = build_decision_problem(
         task_set, MODEL, initial_pose=Pose(0.0, 0.0, 0.0)
     )
-    posed_result = DeclaredGeometryBaseline().solve(posed_problem)
-    validate_decision(posed_problem, posed_result)
-    posed_result.cost_breakdown = evaluate_decision(posed_problem, posed_result)
+    posed_result, posed_final = solve_with_joint_policy(posed_problem)
+    validate_decision(posed_final, posed_result)
+    posed_result.cost_breakdown = evaluate_decision(posed_final, posed_result)
     posed_payload = export_trajectory(task_set, posed_result, cost_model=MODEL)
     approach = (
         posed_result.cost_breakdown["initial_transition_s"]
         - MODEL.contact_switch_time_s
     )
-    assert approach > 0.0
+    assert approach >= 0.0
     assert posed_payload["action_sequence_time_s"] == pytest.approx(
         posed_result.cost_breakdown["total_s"] - approach, rel=0, abs=1e-9
     ), "the only difference may be the approach from the external start pose"

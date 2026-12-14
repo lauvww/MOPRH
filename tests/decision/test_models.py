@@ -1,9 +1,7 @@
-"""Decision models: the baseline's rules, and the honest RRNCO gap.
+"""Decision model boundary: checkpoint verification and the single joint policy.
 
-Two things are pinned here. The baseline must read declarations only: coverage
-gate first, declared order second, forward variant third, and no cost
-comparison anywhere. And the RRNCO placeholder must *refuse* to answer rather
-than return an untrained guess.
+The old declared-order baseline is gone; what remains here is the pinned
+checkpoint's verification and the joint policy's refusal to answer without it.
 """
 
 from __future__ import annotations
@@ -20,9 +18,7 @@ from cleaning.contracts.geometry import coverage_geometry
 from cleaning.contracts.motion_plan import MotionPlan
 from cleaning.contracts.motion_unit import MotionUnit
 from cleaning.contracts.pose import Pose
-from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline
 from cleaning.decision.cost_model import ExecutionCostModel
-from cleaning.decision.model_interface import DecisionModel
 from cleaning.decision.problem_builder import build_decision_problem
 from cleaning.decision.validator import validate_decision
 
@@ -88,7 +84,7 @@ def _plan(plan_id, *, fraction, order, coverage_mask, origin=(0, 0), required=Fa
 def _task_set(plans):
     mask = np.ones((4, 4), dtype=bool)
     return CandidateTaskSet(
-        schema_version="candidate-task-set/2.0",
+        schema_version="candidate-task-set/2.1",
         task_id="task-A",
         coordinate_frame="image_pixels",
         tool_profile={"deployment_mm_per_px": 0.2},
@@ -108,47 +104,6 @@ def _task_set(plans):
             )
         ],
     )
-
-
-def test_coverage_gate_beats_declared_order():
-    full = np.ones((4, 4), dtype=bool)
-    partial = np.zeros((4, 4), dtype=bool)
-    partial[0, 0] = True
-    # Declared first, but it covers a quarter of the target: the gate rejects it.
-    first = _plan("target-A:plan:000-partial", fraction=0.25, order=0.0, coverage_mask=partial)
-    second = _plan("target-A:plan:001-full", fraction=1.0, order=10.0, coverage_mask=full)
-    problem = build_decision_problem(_task_set([first, second]), MODEL)
-    result = DeclaredGeometryBaseline().solve(problem)
-    assert result.selected_plan_ids == ["target-A:plan:001-full"]
-    validate_decision(problem, result)
-    assert result.legal, result.failure_reasons
-
-
-def test_declared_first_survives_when_both_pass_the_gate():
-    full = np.ones((4, 4), dtype=bool)
-    first = _plan("target-A:plan:000-a", fraction=1.0, order=0.0, coverage_mask=full)
-    second = _plan("target-A:plan:001-b", fraction=1.0, order=1.0, coverage_mask=full)
-    problem = build_decision_problem(_task_set([first, second]), MODEL)
-    result = DeclaredGeometryBaseline().solve(problem)
-    assert result.selected_plan_ids == ["target-A:plan:000-a"]
-    # No cost entered the decision: the chosen plan is not the cheaper one.
-    chosen = min(n.unit_id for n in problem.nodes_of_plan("target-A:plan:000-a"))
-    assert chosen in result.selected_unit_ids
-
-
-def test_forward_variant_is_declared_first():
-    full = np.ones((4, 4), dtype=bool)
-    plan = _plan(
-        "target-A:plan:000-a", fraction=1.0, order=0.0, coverage_mask=full, required=True
-    )
-    problem = build_decision_problem(_task_set([plan]), MODEL)
-    result = DeclaredGeometryBaseline().solve(problem)
-    assert len(result.selected_unit_ids) == 1
-    assert result.selected_variant_ids[result.selected_unit_ids[0]] == "forward"
-
-
-def test_baseline_is_a_decision_model():
-    assert isinstance(DeclaredGeometryBaseline(), DecisionModel)
 
 
 def test_rrnco_loads_the_pinned_checkpoint_exactly():
@@ -174,20 +129,20 @@ def test_rrnco_loads_the_pinned_checkpoint_exactly():
     }
 
 
-def test_rrnco_solves_a_real_problem():
-    """The model answers with a legal decision instead of refusing."""
+def test_rrnco_solves_a_real_micro_task():
+    """The joint policy answers a real domain task with a legal decision."""
 
     from cleaning.decision.models.rrnco.model import RrncoDecisionModel
+    from tests.helpers_micro import micro_target_mask, micro_task_set
 
-    full = np.ones((4, 4), dtype=bool)
-    plan = _plan(
-        "target-A:plan:000-a", fraction=1.0, order=0.0, coverage_mask=full, required=True
-    )
-    problem = build_decision_problem(_task_set([plan]), MODEL)
+    task_set, problem = micro_task_set({"A": micro_target_mask("disc")})
     result = RrncoDecisionModel().solve(problem)
-    validate_decision(problem, result)
+    from cleaning.decision.problem_builder import materialize_decision_problem
+
+    final_problem = materialize_decision_problem(problem, result)
+    validate_decision(final_problem, result)
     assert result.legal, result.failure_reasons
-    assert result.selected_plan_ids == ["target-A:plan:000-a"]
+    assert result.motion_programs
     assert result.metadata["decision_audit"]["optimality_proven"] is False
     assert len(result.metadata["decision_audit"]["checkpoint"]["sha256"]) == 64
 
@@ -215,39 +170,6 @@ def test_rrnco_rejects_a_checkpoint_with_a_foreign_tensor():
     ]
     with pytest.raises(CheckpointLoadError, match="missing|unexpected"):
         load_policy(metadata=metadata, tensors=padded)
-
-
-def test_rrnco_module_contains_real_implementation_not_stubs():
-    """The old "no stub" guard, updated for a real implementation.
-
-    The point of the original assertion was that an empty ``encoder.py`` or
-    ``decoder.py`` must not be shipped behind a real model id. Now that the
-    network exists, the guard becomes: the module has no placeholder markers and
-    every implementation file carries actual torch modules or tensor loading.
-    """
-
-    rrnco = REPO_ROOT / "cleaning" / "decision" / "models" / "rrnco"
-    names = {path.name for path in rrnco.glob("*.py")}
-    allowed = {
-        "__init__.py",
-        "checkpoint_loader.py",
-        "weights.py",
-        "encoder.py",
-        "decoder.py",
-        "features.py",
-        "network.py",
-        "loader.py",
-        "model.py",
-    }
-    assert names == allowed, f"unexpected rrnco module files: {sorted(names ^ allowed)}"
-    for name in allowed - {"__init__.py"}:
-        source = (rrnco / name).read_text(encoding="utf-8")
-        assert "NotImplementedError" not in source, f"{name} is still a stub"
-        assert "raise AssertionError(\"unreachable\")" not in source, f"{name} has dead code"
-    for name in ("encoder.py", "decoder.py", "network.py"):
-        source = (rrnco / name).read_text(encoding="utf-8")
-        assert "nn.Module" in source and "torch" in source, f"{name} is not a torch module"
-    assert "load_state_dict" in (rrnco / "loader.py").read_text(encoding="utf-8")
 
 
 def test_checkpoint_metadata_is_verified_against_the_manifest():

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -145,6 +145,7 @@ def build_candidate_task_set(
     routes = generate(binary, settings, task_id=task_id)
     targets: List[CleaningTaskRegion] = []
     coverage_constraints: List[CoverageConstraint] = []
+    domain_targets: List[Dict[str, object]] = []
     for index, route in enumerate(routes):
         target_id = f"target:{index:04d}"
         region_mask = np.asarray(route["route_mask"], dtype=bool)
@@ -185,6 +186,17 @@ def build_candidate_task_set(
             (float(plan.raw_descriptors.get("target_coverage_fraction", 0.0)) for plan in plans),
             default=0.0,
         )
+        domain_targets.append(
+            {
+                "target_id": target_id,
+                "mask": region_mask,
+                "origin_xy": [int(origin[0]), int(origin[1])],
+                "branch_paths": [
+                    [[int(p[0]), int(p[1])] for p in path]
+                    for path in (route.get("branch_path_polylines") or [])
+                ],
+            }
+        )
         targets.append(
             CleaningTaskRegion(
                 target_id=target_id,
@@ -221,20 +233,30 @@ def build_candidate_task_set(
                 ),
             )
         )
+    from .domain_builder import build_planning_domain
+
+    tool_profile = {
+        "hardware_profile": settings.hardware_profile,
+        "tool_effective_coverage_diameter_mm": float(settings.tool_effective_coverage_diameter_mm),
+        "deployment_mm_per_px": float(settings.deployment_mm_per_px),
+        "effective_coverage_diameter_px": float(settings.effective_coverage_diameter_px),
+        "route_spacing_px": float(settings.route_spacing_px),
+        "turn_threshold_deg": float(turn_threshold_deg),
+    }
+    planning_domain = build_planning_domain(
+        task_id=str(task_id or "mask-task"),
+        targets=domain_targets,
+        tool_profile=tool_profile,
+    )
     return CandidateTaskSet(
-        schema_version="candidate-task-set/2.0",
+        schema_version="candidate-task-set/2.1",
         task_id=str(task_id or "mask-task"),
         coordinate_frame="image_pixels",
         coordinate_unit="px",
-        tool_profile={
-            "hardware_profile": settings.hardware_profile,
-            "tool_effective_coverage_diameter_mm": float(settings.tool_effective_coverage_diameter_mm),
-            "deployment_mm_per_px": float(settings.deployment_mm_per_px),
-            "effective_coverage_diameter_px": float(settings.effective_coverage_diameter_px),
-            "route_spacing_px": float(settings.route_spacing_px),
-        },
+        tool_profile=tool_profile,
         targets=targets,
         coverage_constraints=coverage_constraints,
+        planning_domain=planning_domain,
         metadata={
             "generator": "frozen_geometry_kernel",
             "target_count": len(targets),

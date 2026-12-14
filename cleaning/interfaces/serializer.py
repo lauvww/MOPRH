@@ -46,6 +46,25 @@ def _array_reference(arrays: Dict[str, np.ndarray], key: str, value: np.ndarray,
 
 
 def _encode(value: Any, arrays: Dict[str, np.ndarray], path: str, field: str = "") -> Any:
+    from ..contracts.planning_domain import PlanningDomain
+
+    if isinstance(value, PlanningDomain):
+        payload = {
+            "task_id": value.task_id,
+            "targets": _encode(value.targets, arrays, "domain_targets"),
+            "merges": _encode(value.merges, arrays, "domain_merges"),
+            "tool_profile": _encode(value.tool_profile, arrays, "domain_profile"),
+            "connections": _encode(value.connections, arrays, "domain_connections"),
+            "target_masks": {
+                target_id: _encode(mask, arrays, f"domain_mask_{target_id}", "mask")
+                for target_id, mask in sorted(value.target_masks.items())
+            },
+            "region_masks": {
+                scope_id: _encode(mask, arrays, f"domain_region_{scope_id}", "mask")
+                for scope_id, mask in sorted(value.region_masks.items())
+            },
+        }
+        return payload
     if isinstance(value, np.ndarray):
         kind = "points" if field in _POINT_FIELDS else "array"
         return _array_reference(arrays, path, value, kind)
@@ -105,7 +124,18 @@ def task_payload(task_set) -> dict:
     """JSON-ready payload, filling ``arrays`` with every dense array."""
 
     arrays: Dict[str, np.ndarray] = {}
-    return _encode(task_set, arrays, "task"), arrays
+    payload = {
+        "schema_version": task_set.schema_version,
+        "task_id": task_set.task_id,
+        "coordinate_frame": task_set.coordinate_frame,
+        "coordinate_unit": task_set.coordinate_unit,
+        "tool_profile": dict(task_set.tool_profile),
+        "targets": _encode(task_set.targets, arrays, "task_targets"),
+        "coverage_constraints": _encode(task_set.coverage_constraints, arrays, "task_coverage"),
+        "metadata": _encode(task_set.metadata, arrays, "task_metadata"),
+        "planning_domain": _encode(task_set.planning_domain, arrays, "task_domain"),
+    }
+    return payload, arrays
 
 
 def candidate_task_set_from_payload(payload: dict, arrays=None):
@@ -118,6 +148,11 @@ def candidate_task_set_from_payload(payload: dict, arrays=None):
     from ..contracts.motion_unit import MotionUnit, Pose
 
     data = _decode(payload, arrays or {})
+    if data.get("schema_version") != "candidate-task-set/2.1":
+        raise ValueError(
+            f"unsupported CandidateTaskSet schema {data.get('schema_version')!r}; "
+            "only candidate-task-set/2.1 is supported"
+        )
 
     def pose(value):
         return Pose(**value) if value else None
@@ -161,6 +196,75 @@ def candidate_task_set_from_payload(payload: dict, arrays=None):
             )
         )
     constraints = [CoverageConstraint(**item) for item in data.get("coverage_constraints", [])]
+    domain_payload = data.get("planning_domain")
+    if domain_payload is None:
+        raise ValueError(
+            "CandidateTaskSet carries no planning_domain; only the new schema "
+            "(candidate-task-set/2.1) is supported"
+        )
+    from ..contracts.planning_domain import MergeOption, PlanningDomain, TargetDomain
+
+    domain_targets = {}
+    region_masks = {
+        scope_id: np.asarray(_decode(encoded, arrays), dtype=bool)
+        for scope_id, encoded in domain_payload.get("region_masks", {}).items()
+    }
+    encoded_targets = domain_payload.get("targets", {})
+    iterable_targets = (
+        encoded_targets.values() if isinstance(encoded_targets, dict) else encoded_targets
+    )
+    for item in iterable_targets:
+        target_id = str(item["target_id"])
+        target_regions = {
+            scope_id: record
+            for scope_id, record in dict(item.get("regions", {})).items()
+        }
+        domain_targets[target_id] = TargetDomain(
+            target_id=target_id,
+            origin_xy=tuple(item.get("origin_xy", (0, 0))),
+            mask_shape=tuple(item.get("mask_shape", (0, 0))),
+            area_px=int(item.get("area_px", 0)),
+            branch_paths=tuple(
+                tuple(tuple(int(v) for v in point) for point in path)
+                for path in item.get("branch_paths", [])
+            ),
+            primitives=item.get("primitives", {}),
+            refusals=item.get("refusals", {}),
+            decompositions=item.get("decompositions", []),
+            regions=target_regions,
+        )
+    encoded_merges = domain_payload.get("merges", [])
+    iterable_merges = (
+        encoded_merges.values() if isinstance(encoded_merges, dict) else encoded_merges
+    )
+    merges = [
+        MergeOption(
+            merge_id=item["merge_id"],
+            target_ids=tuple(item.get("target_ids", [])),
+            gap_px=float(item.get("gap_px", 0.0)),
+            adjacency_pairs=tuple(
+                (
+                    (pair[0], pair[1], float(pair[2]))
+                    if isinstance(pair, (list, tuple))
+                    else (pair["first"], pair["second"], float(pair["gap_px"]))
+                )
+                for pair in item.get("adjacency_pairs", [])
+            ),
+        )
+        for item in iterable_merges
+    ]
+    planning_domain = PlanningDomain(
+        task_id=str(domain_payload.get("task_id", data["task_id"])),
+        targets=domain_targets,
+        merges=merges,
+        tool_profile=domain_payload.get("tool_profile", {}),
+        connections=domain_payload.get("connections", []),
+        target_masks={
+            target_id: np.asarray(_decode(encoded, arrays), dtype=bool)
+            for target_id, encoded in domain_payload.get("target_masks", {}).items()
+        },
+        region_masks=region_masks,
+    )
     return CandidateTaskSet(
         schema_version=data["schema_version"],
         task_id=data["task_id"],
@@ -170,4 +274,5 @@ def candidate_task_set_from_payload(payload: dict, arrays=None):
         targets=targets,
         coverage_constraints=constraints,
         metadata=data.get("metadata", {}),
+        planning_domain=planning_domain,
     )

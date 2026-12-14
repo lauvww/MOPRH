@@ -1,52 +1,40 @@
-"""Sample ``K`` complete, legal decisions from one encoded instance.
+"""Sample K independent complete joint rollouts from one encoded static context.
 
-One encoded instance per problem per epoch, then ``K`` rollouts that share those
-node embeddings. That is what makes sampling affordable: the encoder is the
-expensive part (six frozen layers over every node), and re-running it per sample
-would cost ``K`` times as much for no extra information.
-
-What a sample records is exactly what the update needs and nothing that a
-gradient could flow through:
-
-* the summed log-probability of the chosen actions (a tensor, still in the graph);
-* the summed per-step entropy (a tensor, still in the graph);
-* the action trace and the resulting ``DecisionResult`` cost (a float).
-
-Legality is judged by ``validate_decision`` on the decoded result, never inferred
-from the fact that the mask allowed the action. A sample that the validator
-rejects is reported as illegal with its reasons, so the caller can drop it from
-the update without pretending it was merely expensive.
+The static global context is encoded once and shared *within the same optimizer
+update graph* (gradients flow from adapter outputs through the frozen encoder;
+nothing is detached, and no parameter embeddings are cached across steps).
+Every sample then runs its own independent ``PlanningContext`` through the same
+``policy.rollout`` used by inference, sampling organisation, primitives,
+geometry parameters, unit direction and execution order -- each contributing to
+the sample's total log-probability.
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import torch
 
-from ..constraint_manager import (
-    NoFeasibleDecisionError,
-    PlanStructure,
-    build_plan_structure,
-    is_complete,
-)
-from ..contracts.decision_result import DecisionResult
+from ..constraint_manager import NoFeasibleDecisionError
+from ...contracts.geometry import coverage_mask, coverage_origin
 from ..evaluator import evaluate_decision
-from ..validator import validate_decision
+from ..models.rrnco.model import build_decision_result
 from ..models.rrnco.network import EncodedInstance, RrncoJointPolicy
+from ..problem_builder import materialize_decision_problem
+from ..validator import validate_decision
 
 
 @dataclass(frozen=True)
 class RolloutSample:
-    """One decoded decision plus everything the update reads from it."""
-
     index: int
     seed: int
-    actions: List[int]
+    actions: List[Dict[str, Any]]
     log_probability: torch.Tensor
     entropy: torch.Tensor
+    mean_entropy: torch.Tensor
     unit_ids: List[str]
     selected_plan_ids: List[str]
     cost_s: float
@@ -54,23 +42,20 @@ class RolloutSample:
     failure_reasons: List[str] = field(default_factory=list)
     breakdown: Dict[str, float] = field(default_factory=dict)
     coverage_status: Dict[str, dict] = field(default_factory=dict)
-    #: Geometry actions taken *before* the structural rollout, in order. Each is
-    #: an ``Action.as_dict()`` record, so the audit can replay the geometry
-    #: decision and rebuild the very plans that were priced.
-    geometry_actions: List[Dict[str, object]] = field(default_factory=list)
-    #: The geometry record of the sampled decision, i.e. what
-    #: ``DecisionResult.generated_geometry_reference`` carries.
-    geometry_reference: Dict[str, object] = field(default_factory=dict)
-    #: The regenerated plans' measured cost, from the instantiators and
-    #: ``evaluate_decision``. This -- not the pre-instantiated unit cost -- is
-    #: what the reward uses, and the two are cross-checked.
-    regenerated_cost_s: float = float("nan")
+    action_counts: Dict[str, int] = field(default_factory=dict)
+    logp_by_kind: Dict[str, float] = field(default_factory=dict)
+    programs: List[str] = field(default_factory=list)
+    organization_signature: str = ""
+    geometry_signature: str = ""
+    action_count: int = 0
+    decision_steps: int = 0
+    overlap_metrics: Dict[str, float] = field(default_factory=dict)
+    result: Any = None
+    final_problem: Any = None
 
 
 @dataclass(frozen=True)
 class RolloutGroup:
-    """Every sample of one problem, at one temperature, in one epoch."""
-
     instance_id: str
     temperature: float
     samples: List[RolloutSample]
@@ -85,295 +70,185 @@ class RolloutGroup:
     def legal_flags(self) -> List[bool]:
         return [sample.legal for sample in self.samples]
 
-    @property
-    def action_traces(self) -> List[List[int]]:
-        return [sample.actions for sample in self.samples]
-
     def legal_samples(self) -> List[RolloutSample]:
         return [sample for sample in self.samples if sample.legal]
 
 
-def decision_from_state(
-    problem, structure: PlanStructure, state, *, geometry_fields=None
-) -> DecisionResult:
-    """The exact ``DecisionResult`` a decoded state represents.
-
-    ``geometry_fields`` is the parametric block (``selected_primitive_types``,
-    ``geometry_parameters``, ...) lifted off the plans that were instantiated.
-    When it is absent the result is exactly the pre-extension one, so nothing
-    about the fixed-geometry path changes.
-    """
-
-    order = [problem.nodes[index].unit_id for index in state.order]
-    payload = dict(geometry_fields or {})
-    if "action_sequence_audit" not in payload:
-        payload["action_sequence_audit"] = [
-            {"kind": "select_next_unit", "node_index": int(index),
-             "unit_id": problem.nodes[index].unit_id}
-            for index in state.order
-        ]
-    return DecisionResult(
-        task_id=problem.task_id,
-        selected_plan_ids=[structure.plan_ids[index] for index in state.chosen],
-        selected_unit_ids=list(order),
-        selected_variant_ids={
-            problem.nodes[index].unit_id: problem.nodes[index].variant_id
-            for index in state.order
-        },
-        execution_order=list(order),
-        selected_primitive_types=dict(payload.get("selected_primitive_types", {})),
-        geometry_parameters=dict(payload.get("geometry_parameters", {})),
-        selected_decompositions=dict(payload.get("selected_decompositions", {})),
-        merged_target_groups=[
-            list(group) for group in payload.get("merged_target_groups", [])
-        ],
-        motion_directions=dict(payload.get("motion_directions", {})),
-        generated_geometry_reference=dict(
-            payload.get("generated_geometry_reference", {})
-        ),
-        action_sequence_audit=[
-            dict(item) for item in payload.get("action_sequence_audit", [])
-        ],
+def _organization_signature(result) -> str:
+    return "|".join(
+        sorted(f"{program.program_id}:{program.organization}" for program in result.motion_programs)
     )
 
 
-def regeneration_cost(problem, result) -> Dict[str, object]:
-    """Re-price a decision from its *regenerated* geometry.
+def _geometry_signature(result) -> str:
+    import json
 
-    The reward must come from geometry that was instantiated from the parameter
-    record, not from units that happened to be lying around. This function does
-    exactly that: it rebuilds one plan per target from
-    ``result.generated_geometry_reference`` with
-    ``cleaning.primitives.parametric.rebuild_from_reference``, reads the declared
-    per-unit sweep/turn/gap descriptors off the rebuilt units, re-prices them with
-    the problem's own cost model, and compares the result with
-    ``evaluate_decision`` on the original problem.
+    payload = []
+    for program in sorted(result.motion_programs, key=lambda item: item.program_id):
+        payload.append(
+            [
+                program.program_id,
+                [
+                    [
+                        component.component_id,
+                        component.primitive,
+                        component.parameters,
+                    ]
+                    for component in program.components
+                ],
+            ]
+        )
+    return json.dumps(payload, sort_keys=True, default=str)
 
-    The comparison is the point. If the two disagree, the decision was priced on
-    geometry that its own record does not describe, and that must be a hard error
-    -- not a slightly different reward.
+
+def overlap_metrics(final_problem, result) -> Dict[str, float]:
+    """Duplicate-sweep pixel statistics: physical overlap of executed footprints.
+
+    Normal overlapping coverage is allowed; it is reported, never penalised.
     """
 
-    from ..cost_model import load_execution_cost_model
-    from ..evaluator import evaluate_decision
-
-    references = dict(getattr(result, "generated_geometry_reference", {}) or {})
-    baseline = evaluate_decision(problem, result)
-    if not references:
-        return {
-            "regenerated": False,
-            "cost_s": float(baseline["total_s"]),
-            "reference_cost_s": float(baseline["total_s"]),
-            "difference_s": 0.0,
-            "targets": 0,
-            "units": 0,
-        }
-    profile = dict(problem.metadata.get("tool_profile", {}))
-    mm_per_px = float(profile.get("deployment_mm_per_px", 0.0))
-    if mm_per_px <= 0.0:
-        raise ValueError(
-            "the problem carries no deployment_mm_per_px; the regenerated geometry "
-            "cannot be priced with the calibrated cost model"
-        )
-    cost_model = load_execution_cost_model(mm_per_px)
-    rebuilt_units = 0
-    internal = 0.0
-    for record_key, reference in sorted(references.items()):
-        target_id = str(reference.get("target_id", ""))
-        if not target_id:
-            raise ValueError(
-                f"geometry reference {record_key!r} names no target; its region mask "
-                "cannot be located, so the geometry cannot be regenerated"
-            )
-        region = None
-        for constraint in problem.coverage_constraints:
-            if str(constraint.get("target_id", "")) == target_id:
-                geometry = constraint.get("required_geometry")
-                if isinstance(geometry, dict) and "mask" in geometry:
-                    region = np.asarray(geometry["mask"], dtype=bool)
-                    break
-        if region is None:
-            raise ValueError(
-                f"target {target_id} (reference {record_key!r}) carries a geometry "
-                "reference but no required mask; its geometry cannot be regenerated"
-            )
-        plan = rebuild_geometry(reference, region)
-        for unit in plan.motion_units:
-            if unit.variant_id != "forward":
+    by_id = {node.unit_id: node for node in final_problem.nodes}
+    total_footprint = 0
+    total_duplicate = 0
+    demand_total = 0
+    demand_duplicate = 0
+    for constraint in final_problem.coverage_constraints:
+        geometry = constraint.get("required_geometry")
+        if not isinstance(geometry, dict) or "mask" not in geometry:
+            continue
+        reference = coverage_mask(geometry)
+        ref_origin = coverage_origin(geometry)
+        count = np.zeros(reference.shape, dtype=np.int16)
+        for unit_id in result.execution_order:
+            node = by_id.get(unit_id)
+            if node is None or node.target_id != str(constraint.get("target_id")):
                 continue
-            descriptors = unit.raw_descriptors
-            internal += cost_model.time_s(
-                sweep_length_px=float(descriptors.get("sweep_length_px", 0.0)),
-                transfer_length_px=0.0,
-                turn_count=int(descriptors.get("turn_count", 0)),
-                contact_switch_count=0,
-            )
-            rebuilt_units += 1
-    difference = float(internal - baseline["internal_execution_s"])
-    tolerance = 1e-6 * max(1.0, abs(float(baseline["total_s"])))
-    if abs(difference) > tolerance:
-        raise ValueError(
-            "the regenerated geometry's internal cost disagrees with the evaluated "
-            f"decision by {difference:.6g} s (regenerated {internal:.6g} s vs "
-            f"evaluated {baseline['internal_execution_s']:.6g} s); the decision was "
-            "priced on geometry its record does not describe"
-        )
+            coverage = node.coverage_geometry
+            if not isinstance(coverage, dict) or "mask" not in coverage:
+                continue
+            mask = coverage_mask(coverage)
+            origin = coverage_origin(coverage)
+            dx, dy = origin[0] - ref_origin[0], origin[1] - ref_origin[1]
+            y1, y2 = max(0, dy), min(reference.shape[0], dy + mask.shape[0])
+            x1, x2 = max(0, dx), min(reference.shape[1], dx + mask.shape[1])
+            if y2 > y1 and x2 > x1:
+                count[y1:y2, x1:x2] += mask[
+                    y1 - dy : y1 - dy + (y2 - y1), x1 - dx : x1 - dx + (x2 - x1)
+                ].astype(np.int16)
+        demand_region = reference
+        total_footprint += int(count[demand_region].sum())
+        total_duplicate += int(np.maximum(count - 1, 0)[demand_region].sum())
+        demand_total += int(demand_region.sum())
+        demand_duplicate += int(((count > 1) & demand_region).sum())
     return {
-        "regenerated": True,
-        "cost_s": float(internal + baseline["transition_s"] + baseline["initial_transition_s"]),
-        "reference_cost_s": float(baseline["total_s"]),
-        "internal_execution_s": float(internal),
-        "difference_s": difference,
-        "targets": len(references),
-        "units": rebuilt_units,
+        "footprint_pixels_on_demand": int(total_footprint),
+        "duplicate_footprint_pixels": int(total_duplicate),
+        "duplicate_fraction": (
+            float(total_duplicate) / float(max(1, total_footprint))
+            if total_footprint
+            else 0.0
+        ),
+        "demand_pixels": int(demand_total),
+        "demand_multi_covered_pixels": int(demand_duplicate),
     }
-
-
-def rebuild_geometry(reference, region_mask):
-    """Rebuild one plan from its geometry record.
-
-    The dispatch itself lives in ``cleaning.primitives.parametric
-    .rebuild_from_reference``; this is only the sampler's entry point to it, so
-    there is exactly one implementation of "record -> geometry".
-    """
-
-    from ...primitives.parametric import rebuild_from_reference
-
-    return rebuild_from_reference(reference, region_mask)
-
-
-class StructureCache:
-    """One ``PlanStructure`` per instance: it is a pure function of the problem."""
-
-    def __init__(self) -> None:
-        self._cache: Dict[str, PlanStructure] = {}
-
-    def get(self, instance_id: str, problem) -> PlanStructure:
-        structure = self._cache.get(instance_id)
-        if structure is None:
-            structure = build_plan_structure(problem)
-            self._cache[instance_id] = structure
-        return structure
-
-    def __len__(self) -> int:
-        return len(self._cache)
-
-
-def encode(
-    policy: RrncoJointPolicy,
-    problem,
-    structure: PlanStructure,
-    *,
-    seed: int,
-    grad: bool,
-) -> EncodedInstance:
-    """Encode one instance, keeping the adapter inside the graph when training."""
-
-    return policy.prepare(problem, structure, seed=seed, grad=grad)
 
 
 def sample_group(
     policy: RrncoJointPolicy,
     problem,
-    structure: PlanStructure,
-    encoded: EncodedInstance,
+    encoded: Optional[EncodedInstance],
     *,
     instance_id: str,
     samples: int,
     temperature: float,
     seed: int,
+    grad: bool = True,
     prepare_seconds: float = 0.0,
-    geometry=None,
+    return_grad: bool = True,
 ) -> RolloutGroup:
-    """Draw ``samples`` legal-preserving decisions that share one encoding.
+    """Draw ``samples`` independent complete joint rollouts for one problem."""
 
-    ``geometry`` is an optional parametric bundle. When supplied, the *same*
-    geometry is instantiated for every sample: a rollout samples the structural
-    decision (which plan, which variant, which order), not the geometry, whose
-    choice already happened when the bundle's plans were built. Sampling the
-    geometry per rollout is what a future extension would do; pretending this one
-    does it would make the reported log-probability a lie, because the geometry
-    choice would contribute no term to it.
-    """
-
-    import time
-
-    if samples < 2:
+    if samples < 2 and return_grad:
         raise ValueError("a standardised advantage needs at least two samples")
     started = time.perf_counter()
+    if encoded is None:
+        encoded = policy.encode_static(problem, seed=seed, grad=grad)
     generator = policy.action_generator(seed)
+    from ...primitives.parametric.program import shared_probe_cache
+
+    default_context = policy.new_context(problem)
+    shared_probe = shared_probe_cache(problem.planning_domain, default_context.tool_profile)
     drawn: List[RolloutSample] = []
     for index in range(samples):
-        try:
-            state, log_probability, actions, entropy = policy.rollout_with_trace(
-                problem,
-                structure,
-                encoded,
-                sample=True,
-                temperature=temperature,
-                generator=generator,
+        sample_grad = bool(grad and return_grad)
+        if sample_grad:
+            bundle = _rollout_with_grad(
+                policy, problem, encoded, generator=generator, temperature=temperature, seed=seed + index, probe=shared_probe
             )
-        except NoFeasibleDecisionError as exc:
+        else:
+            with torch.no_grad():
+                bundle = policy.rollout(
+                    problem,
+                    encoded,
+                    sample=True,
+                    temperature=temperature,
+                    generator=generator,
+                    seed=seed + index,
+                    probe=shared_probe,
+                    collect_stats=True,
+                )
+        try:
+            context = bundle["context"]
+            result = build_decision_result(problem, context, model_id="rrnco/joint-motion-policy/1")
+            final_problem = materialize_decision_problem(problem, result)
+            validate_decision(final_problem, result)
+        except Exception as exc:  # explicit legality failure record
             drawn.append(
                 RolloutSample(
                     index=index,
-                    seed=seed,
-                    actions=[],
-                    log_probability=torch.zeros((), device=encoded.row.device),
-                    entropy=torch.zeros((), device=encoded.row.device),
+                    seed=seed + index,
+                    actions=list(bundle.get("actions", [])),
+                    log_probability=bundle["log_probability"],
+                    entropy=bundle["entropy"],
+                    mean_entropy=bundle["mean_entropy"],
                     unit_ids=[],
                     selected_plan_ids=[],
                     cost_s=float("nan"),
                     legal=False,
                     failure_reasons=[str(exc)],
+                    action_counts=dict(bundle.get("action_counts", {})),
+                    logp_by_kind=dict(bundle.get("logp_by_kind", {})),
+                    action_count=len(bundle.get("actions", [])),
+                    decision_steps=int(bundle.get("decision_steps", 0)),
                 )
             )
             continue
-        if not is_complete(structure, state):
-            raise NoFeasibleDecisionError(
-                f"{instance_id}: sampled rollout {index} stopped before completion"
-            )
-        result = decision_from_state(
-            problem,
-            structure,
-            state,
-            geometry_fields=(
-                geometry_fields_for(
-                    problem,
-                    structure,
-                    geometry,
-                    selected_plan_ids=[
-                        structure.plan_ids[value] for value in state.chosen
-                    ],
-                )
-                if geometry is not None
-                else None
-            ),
-        )
-        validate_decision(problem, result)
-        breakdown = evaluate_decision(problem, result) if result.legal else {}
-        regeneration = (
-            regeneration_cost(problem, result)
-            if result.legal
-            else {"regenerated": False, "cost_s": float("nan")}
-        )
+        breakdown = evaluate_decision(final_problem, result) if result.legal else {}
         drawn.append(
             RolloutSample(
                 index=index,
-                seed=seed,
-                actions=list(actions),
-                log_probability=log_probability,
-                entropy=entropy,
+                seed=seed + index,
+                actions=list(bundle["actions"]),
+                log_probability=bundle["log_probability"],
+                entropy=bundle["entropy"],
+                mean_entropy=bundle["mean_entropy"],
                 unit_ids=list(result.execution_order),
                 selected_plan_ids=list(result.selected_plan_ids),
                 cost_s=float(breakdown.get("total_s", float("nan"))),
                 legal=bool(result.legal),
                 failure_reasons=list(result.failure_reasons),
                 breakdown=dict(breakdown),
-                coverage_status=dict(result.coverage_status),
-                geometry_actions=list(result.action_sequence_audit),
-                geometry_reference=dict(result.generated_geometry_reference),
-                regenerated_cost_s=float(regeneration.get("cost_s", float("nan"))),
+                coverage_status=dict(result.coverage_status or {}),
+                action_counts=dict(bundle.get("action_counts", {})),
+                logp_by_kind=dict(bundle.get("logp_by_kind", {})),
+                programs=sorted(context.programs),
+                organization_signature=_organization_signature(result),
+                geometry_signature=_geometry_signature(result),
+                action_count=len(bundle["actions"]),
+                decision_steps=int(bundle["decision_steps"]),
+                overlap_metrics=overlap_metrics(final_problem, result) if result.legal else {},
+                result=result,
+                final_problem=final_problem,
             )
         )
     return RolloutGroup(
@@ -385,101 +260,19 @@ def sample_group(
     )
 
 
-def geometry_fields_for(
-    problem,
-    structure: PlanStructure,
-    geometry,
-    *,
-    selected_plan_ids: Optional[Sequence[str]] = None,
-) -> Dict[str, object]:
-    """The ``DecisionResult`` geometry block for the plans a decision selected.
+def _rollout_with_grad(policy, problem, encoded, *, generator, temperature, seed, probe):
+    """Rollout keeping adapter gradients through the sampled log-probs."""
 
-    Only the selected plans appear in the record, and only their units. That is
-    what makes the record a description of *this* decision: a record naming plans
-    the decision did not select would let a rebuild produce geometry that was never
-    priced, and the regeneration cross-check would be comparing two different
-    objects while appearing to agree.
-    """
-
-    from ...primitives.parametric import geometry_fields_from_plans
-
-    task_set = getattr(geometry, "task_set", None)
-    if task_set is None:
-        return {}
-    plans = list(getattr(geometry, "plans", None) or ())
-    available = {plan.plan_id for plan in plans}
-    if selected_plan_ids is None:
-        selected = [plan_id for plan_id in structure.plan_ids if plan_id in available]
-    else:
-        selected = [
-            plan_id
-            for plan_id in selected_plan_ids
-            if plan_id in available
-        ]
-    wanted = set(selected)
-    units = [
-        unit.unit_id
-        for plan in plans
-        if plan.plan_id in wanted
-        for unit in plan.motion_units
-    ]
-    return geometry_fields_from_plans(task_set, selected, units)
-
-
-def greedy_decision(
-    policy: RrncoJointPolicy,
-    problem,
-    structure: PlanStructure,
-    *,
-    seed: int = 0,
-    refine_order: bool = True,
-    geometry=None,
-):
-    """Deterministic decode for evaluation: argmax actions, then order refinement.
-
-    Refinement is the same read-only post-pass the baseline runs, and it can only
-    permute an already-fixed selection, so evaluation measures the policy's
-    choice rather than a different search.
-    """
-
-    from ..route_refinement import improve_order
-
-    encoded = policy.prepare(
-        problem, structure, seed=seed, grad=False, parametric=geometry
-    )
-    state, log_probability, actions = policy.rollout(
-        problem, structure, encoded, sample=False, temperature=1.0
-    )
-    if not is_complete(structure, state):
-        raise NoFeasibleDecisionError("the greedy decode stopped before completion")
-    refinements = 0
-    if refine_order:
-        state, refinements = improve_order(problem, state)
-    result = decision_from_state(
+    # The rollout method itself is identical; grad retention is governed by the
+    # policy's own parameters (requires_grad=True for adapter) and the absence
+    # of no_grad here.
+    return policy.rollout(
         problem,
-        structure,
-        state,
-        geometry_fields=(
-            geometry_fields_for(
-                problem,
-                structure,
-                geometry,
-                selected_plan_ids=[structure.plan_ids[value] for value in state.chosen],
-            )
-            if geometry is not None
-            else None
-        ),
+        encoded,
+        sample=True,
+        temperature=temperature,
+        generator=generator,
+        seed=seed,
+        probe=probe,
+        collect_stats=True,
     )
-    validate_decision(problem, result)
-    if result.legal:
-        result.cost_breakdown = evaluate_decision(problem, result)
-    result.model_id = "rrnco/adapter-greedy/1"
-    result.metadata["decode"] = {
-        "kind": "greedy",
-        "actions": len(actions),
-        "order_refinements": refinements,
-        "policy_log_probability": float(log_probability),
-        "temperature": 1.0,
-        "sample": False,
-    }
-    return result

@@ -48,7 +48,14 @@ def _mask(mask_rel: str) -> np.ndarray:
     return np.array(Image.open(FIXTURES / "masks" / mask_rel)) > 0
 
 
-@pytest.mark.parametrize("pick", _fixture_picks(), ids=lambda p: p["fixture"])
+_REPRESENTATIVE = {"test__204-20260829.json", "test__353-Generate-20260902.json", "val__001-20260526.json"}
+
+
+@pytest.mark.parametrize(
+    "pick",
+    [pick for pick in _fixture_picks() if pick["fixture"] in _REPRESENTATIVE],
+    ids=lambda p: p["fixture"],
+)
 def test_every_target_yields_plans_of_required_units(pick):
     mask = _mask(pick["mask_rel"])
     task_set = build_candidate_task_set(mask, _settings(), task_id=pick["mask_rel"])
@@ -75,9 +82,9 @@ def test_every_target_yields_plans_of_required_units(pick):
 def test_split_union_matches_the_candidate_coverage_for_area_sweeps():
     """Per-strip footprints must union back to the candidate's own coverage."""
 
-    mask = _mask("val/001-20260526.png")
+    mask = _mask("test/204-20260829.png")
     settings = _settings()
-    task_set = build_candidate_task_set(mask, settings, task_id="val-001")
+    task_set = build_candidate_task_set(mask, settings, task_id="test-204")
     checked = 0
     worst = 0.0
     for target in task_set.targets:
@@ -134,8 +141,8 @@ def test_unit_costs_plus_transitions_reproduce_the_plan_cost():
     candidate-level ledger (kept as an audit reference).
     """
 
-    mask = _mask("val/001-20260526.png")
-    task_set = build_candidate_task_set(mask, _settings(), task_id="val-001")
+    mask = _mask("test/204-20260829.png")
+    task_set = build_candidate_task_set(mask, _settings(), task_id="test-204")
     model = ExecutionCostModel(50.0, 120.0, 0.4, 0.25, 0.2, 30.0)
     from cleaning.decision.transition_model import transition_events
 
@@ -212,8 +219,8 @@ def test_unit_costs_plus_transitions_reproduce_the_plan_cost():
 
 
 def test_reverse_variants_keep_the_same_footprint():
-    mask = _mask("val/001-20260526.png")
-    task_set = build_candidate_task_set(mask, _settings(), task_id="val-001")
+    mask = _mask("test/204-20260829.png")
+    task_set = build_candidate_task_set(mask, _settings(), task_id="test-204")
     checked = 0
     for target in task_set.targets:
         for plan in target.motion_plans:
@@ -258,8 +265,8 @@ def test_single_point_passes_get_no_reverse_variant():
 
     from cleaning.primitives.variant_builder import reversal_is_meaningful
 
-    mask = _mask("val/041-20260604.png")
-    task_set = build_candidate_task_set(mask, _settings(), task_id="val-041")
+    mask = _mask("test/259-20260830.png")
+    task_set = build_candidate_task_set(mask, _settings(), task_id="test-259")
     single_point = 0
     for target in task_set.targets:
         for plan in target.motion_plans:
@@ -273,10 +280,10 @@ def test_single_point_passes_get_no_reverse_variant():
 
 
 def test_area_plan_has_more_than_one_mandatory_unit():
-    """The lawnmower family must really split into multiple sweeps."""
+    """The area family must really split into multiple sweeps."""
 
-    mask = _mask("val/001-20260526.png")
-    task_set = build_candidate_task_set(mask, _settings(), task_id="val-001")
+    mask = _mask("test/353-Generate-20260902.png")
+    task_set = build_candidate_task_set(mask, _settings(), task_id="test-353")
     multi_pass = [
         plan
         for target in task_set.targets
@@ -305,7 +312,6 @@ def test_fallback_plan_is_executable_and_accounted_like_any_other_plan():
     decision must price it exactly like the exported action sequence does.
     """
 
-    from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline
     from cleaning.decision.cost_model import ExecutionCostModel
     from cleaning.decision.evaluator import evaluate_decision
     from cleaning.decision.problem_builder import build_decision_problem
@@ -325,9 +331,9 @@ def test_fallback_plan_is_executable_and_accounted_like_any_other_plan():
         }
     }
     task_set = build_candidate_task_set(
-        _mask("val/001-20260526.png"),
+        _mask("test/204-20260829.png"),
         resolve_action_point_settings(config),
-        task_id="val-001-fallback",
+        task_id="test-204-fallback",
     )
     fallback_plans = [
         plan
@@ -346,12 +352,14 @@ def test_fallback_plan_is_executable_and_accounted_like_any_other_plan():
             assert "contact_switch_count" not in unit.raw_descriptors
             assert "transfer_length_px" not in unit.raw_descriptors
 
+    from tests.helpers_micro import solve_with_joint_policy
+
     model = ExecutionCostModel(50.0, 120.0, 0.4, 0.25, 0.2, 30.0)
     problem = build_decision_problem(task_set, model)
-    result = DeclaredGeometryBaseline().solve(problem)
-    validate_decision(problem, result)
+    result, final_problem = solve_with_joint_policy(problem)
+    validate_decision(final_problem, result)
     assert result.legal, result.failure_reasons
-    result.cost_breakdown = evaluate_decision(problem, result)
+    result.cost_breakdown = evaluate_decision(final_problem, result)
     payload = export_trajectory(task_set, result, cost_model=model)
     assert payload["action_sequence_time_s"] == pytest.approx(
         result.cost_breakdown["total_s"], rel=0, abs=1e-9

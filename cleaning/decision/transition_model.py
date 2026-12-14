@@ -176,3 +176,44 @@ def initial_transition_costs(
             contact_switch_count=0,
         )
     return costs
+
+
+def transition_event_cost(source: Optional[Pose], target: Optional[Pose], model, *, continuous: bool = False) -> float:
+    """Time of one directed hop, from the same event decomposition as the matrix."""
+
+    events = transition_events(source, target, model, continuous=continuous)
+    return float(
+        model.time_s(
+            sweep_length_px=0.0,
+            transfer_length_px=events["transfer_length_px"],
+            turn_count=events["turn_count"],
+            contact_switch_count=events["contact_switch_count"],
+        )
+    )
+
+
+def initial_transition_event_cost(
+    initial_pose: Optional[Pose], target: Optional[Pose], model
+) -> float:
+    """Time of opening the route at one unit (always includes one engagement).
+
+    This is the single-hop counterpart of ``initial_transition_costs``: the
+    engagement is charged exactly once here, and the approach from an external
+    start pose adds only travel and heading change.
+    """
+
+    cost = float(model.contact_switch_time_s)
+    if initial_pose is None:
+        return cost
+    if target is None:
+        raise ValueError("initial pose supplied but unit has no entry pose")
+    events = transition_events(initial_pose, target, model)
+    cost += float(
+        model.time_s(
+            sweep_length_px=0.0,
+            transfer_length_px=events["transfer_length_px"],
+            turn_count=events["turn_count"],
+            contact_switch_count=0,
+        )
+    )
+    return cost

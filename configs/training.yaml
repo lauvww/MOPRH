@@ -4,10 +4,11 @@
 # calibration, the tool profile and the search budget stay in base.yaml /
 # decision.yaml: this file inherits them and must not restate them.
 #
-# What is trained: `adapter.*` only (22,530 parameters). The 3,379,495 pretrained
-# tensors are frozen, and the trainer fails loudly if they move or receive a
-# gradient. Reference reward is `JointCostBaseline` on the same problem; no expert
-# route is imitated. Only adapter checkpoints are written.
+# What is trained: `adapter.*` only. The 3,379,495 pretrained encoder/decoder
+# tensors are frozen and verified once with a real update. Reward is the
+# measured complete joint route cost J (group-relative REINFORCE); no fixed
+# geometry reference solve enters the main objective. Only adapter checkpoints
+# in format morph/joint-motion-policy/1 are written.
 extends: base.yaml
 
 training:
@@ -27,8 +28,8 @@ training:
   temperature_decay: linear
   random_seed: 0
   device: cuda
-  task_set_dir: data/task_sets
-  output_dir: results/rrnco_training
+  task_set_dir: data/morph_task_sets
+  output_dir: results/morph_joint_motion
   scene_groups: data/mask_64B/scene_groups.json
   # null = the whole validation split.
   validation_instances: null

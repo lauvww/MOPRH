@@ -78,7 +78,7 @@ def test_units_plus_transitions_reproduce_the_plan_cost(settings):
     pieces.
     """
 
-    mask = np.array(Image.open(FIXTURES / "masks" / "val/001-20260526.png")) > 0
+    mask = np.array(Image.open(FIXTURES / "masks" / "test/204-20260829.png")) > 0
     task_set = build_candidate_task_set(mask, settings, task_id="val-001")
     checked = 0
     for target in task_set.targets:
@@ -109,7 +109,7 @@ def test_units_plus_transitions_reproduce_the_plan_cost(settings):
 def test_plan_descriptors_are_recomputed_from_its_own_passes(settings):
     """Plan components must be the pass descriptors plus inter-pass transfers."""
 
-    mask = np.array(Image.open(FIXTURES / "masks" / "val/001-20260526.png")) > 0
+    mask = np.array(Image.open(FIXTURES / "masks" / "test/204-20260829.png")) > 0
     task_set = build_candidate_task_set(mask, settings, task_id="val-001")
     plan = max(
         (plan for plan in task_set.plans()),
@@ -144,7 +144,7 @@ def test_plan_descriptors_are_recomputed_from_its_own_passes(settings):
 def test_kernel_candidate_accounting_is_kept_as_audit_reference(settings):
     """The kernel's own decomposition stays available, clearly marked as such."""
 
-    mask = np.array(Image.open(FIXTURES / "masks" / "val/001-20260526.png")) > 0
+    mask = np.array(Image.open(FIXTURES / "masks" / "test/204-20260829.png")) > 0
     task_set = build_candidate_task_set(mask, settings, task_id="val-001")
     plan = task_set.plans()[0]
     audit = plan.raw_descriptors["kernel_candidate_descriptors"]
@@ -160,17 +160,17 @@ def test_kernel_candidate_accounting_is_kept_as_audit_reference(settings):
 
 def test_action_sequence_price_equals_its_components(settings):
     from cleaning.contracts.pose import Pose
-    from cleaning.decision.baselines.declared_geometry import DeclaredGeometryBaseline
     from cleaning.decision.problem_builder import build_decision_problem
+    from tests.helpers_micro import solve_with_joint_policy
     from cleaning.decision.validator import validate_decision
     from cleaning.trajectory.action_sequence import expand_routes
     from cleaning.trajectory.route_assembler import assemble_routes
 
-    mask = np.array(Image.open(FIXTURES / "masks" / "val/001-20260526.png")) > 0
+    mask = np.array(Image.open(FIXTURES / "masks" / "test/204-20260829.png")) > 0
     task_set = build_candidate_task_set(mask, settings, task_id="val-001")
     problem = build_decision_problem(task_set, MODEL, initial_pose=Pose(0.0, 0.0, 0.0))
-    result = DeclaredGeometryBaseline().solve(problem)
-    validate_decision(problem, result)
+    result, final_problem = solve_with_joint_policy(problem)
+    validate_decision(final_problem, result)
     sequences = expand_routes(
         assemble_routes(task_set, result),
         turn_run_px=float(task_set.tool_profile["effective_coverage_diameter_px"]) / 2.0,

@@ -5,6 +5,7 @@ from typing import Any, Dict, List
 
 from .cleaning_task import CleaningTaskRegion
 from .enums import ExecutionRole
+from .planning_domain import PlanningDomain
 
 
 @dataclass
@@ -44,6 +45,8 @@ class CandidateTaskSet:
     coverage_constraints: List[CoverageConstraint] = field(default_factory=list)
     coordinate_unit: str = "px"
     metadata: Dict[str, Any] = field(default_factory=dict)
+    #: The decision layer's typed parameter domain (pure data, required).
+    planning_domain: Optional[PlanningDomain] = None
 
     def __post_init__(self) -> None:
         if not self.schema_version or not self.task_id or not self.coordinate_frame:
@@ -92,6 +95,19 @@ class CandidateTaskSet:
                         "a group with nothing to choose between is a required plan"
                     )
 
+        if self.planning_domain is not None:
+            domain_ids = set(self.planning_domain.targets)
+            missing = sorted(target_id_set - domain_ids)
+            if missing:
+                raise ValueError(
+                    f"planning_domain is missing targets declared in the task set: {missing}"
+                )
+            for merge in self.planning_domain.merges:
+                unknown = sorted(set(merge.target_ids) - domain_ids)
+                if unknown:
+                    raise ValueError(
+                        f"merge {merge.merge_id!r} refers to unknown targets: {unknown}"
+                    )
         if any(constraint.target_id not in target_id_set for constraint in self.coverage_constraints):
             raise ValueError("every coverage constraint must refer to a known target_id")
         constraint_ids = [constraint.constraint_id for constraint in self.coverage_constraints]

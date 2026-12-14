@@ -21,7 +21,7 @@ entered at its head, no rotation.
 
 from __future__ import annotations
 
-from typing import List, Sequence
+from typing import List, Sequence, Tuple
 
 import numpy as np
 
@@ -43,6 +43,20 @@ def _clean(paths: Sequence[Sequence[Sequence[int]]]) -> List[List[List[int]]]:
         for path in paths
         if len(path) >= 1
     ]
+
+
+def _program_signature(ordered: Sequence[Sequence[Sequence[int]]]) -> tuple:
+    return tuple(
+        (
+            int(path[0][0]),
+            int(path[0][1]),
+            int(path[-1][0]),
+            int(path[-1][1]),
+            len(path),
+        )
+        for path in ordered
+        if path
+    )
 
 
 def instantiate_branch_plan(
@@ -76,6 +90,13 @@ def instantiate_branch_plan(
         ordered = list(reversed(ordered))
     if params.start_end == "tail":
         ordered = [list(reversed(path)) for path in ordered]
+    if not ordered:
+        raise ParametricGeometryError("the branch program came out empty")
+    # The kernel may emit a single interior point as a degenerate branch program
+    # (a compact target whose skeleton has no edge).  That is real executable
+    # geometry; keep it as a single point pass (no direction variant is invented
+    # for it).  A zero-point path is refused.
+    ordered = [path for path in ordered if path]
     if not ordered:
         raise ParametricGeometryError("the branch program came out empty")
 
@@ -114,20 +135,56 @@ def default_branch_parameters() -> BranchTraversalParameters:
 def branch_parameter_candidates(
     branch_paths: Sequence[Sequence[Sequence[int]]],
 ) -> List[BranchTraversalParameters]:
-    """The discrete traversal choices this region's branch program supports."""
+    """The discrete traversal choices this region's branch program supports.
 
-    count = len(_clean(branch_paths))
+    A record is kept only when it produces a program not already produced by an
+    earlier record: a single branch has no ``order_direction`` choice (reversal
+    is the direction variant action, not a parameter), and a one-point branch
+    has no ``start_end`` choice.
+    """
+
+    paths = _clean(branch_paths)
+    count = len(paths)
     if not count:
         return []
     options: List[BranchTraversalParameters] = []
-    for index in range(min(2, count)):
+    seen = set()
+    for index in range(count):
         for direction in ("forward", "reverse"):
             for end in ("head", "tail"):
-                options.append(
-                    BranchTraversalParameters(
-                        start_branch_index=index,
-                        order_direction=direction,
-                        start_end=end,
-                    )
+                params = BranchTraversalParameters(
+                    start_branch_index=index,
+                    order_direction=direction,
+                    start_end=end,
                 )
+                ordered = list(paths)
+                start = int(params.start_branch_index) % len(ordered)
+                if start:
+                    ordered = ordered[start:] + ordered[:start]
+                if params.order_direction == "reverse":
+                    ordered = list(reversed(ordered))
+                if params.start_end == "tail":
+                    ordered = [list(reversed(path)) for path in ordered]
+                signature = _program_signature(ordered)
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                options.append(params)
     return options
+
+
+def branch_parameter_records(
+    branch_paths: Sequence[Sequence[Sequence[int]]],
+) -> Tuple[List[Dict[str, object]], List[Dict[str, object]]]:
+    """Feasible branch records plus the explicit refusal when none exist."""
+
+    options = branch_parameter_candidates(branch_paths)
+    if not options:
+        return [], [
+            {
+                "family": "branch",
+                "parameters": default_branch_parameters().as_dict(),
+                "reason": "the kernel declared no skeleton branch program",
+            }
+        ]
+    return [params.as_dict() for params in options], []

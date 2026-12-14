@@ -55,6 +55,12 @@ class DecisionResult:
     generated_geometry_reference: Dict[str, dict] = field(default_factory=dict)
     #: ordered record of the actions taken
     action_sequence_audit: List[dict] = field(default_factory=list)
+    #: program_id -> MotionProgram (the organisation decided for its sources)
+    motion_programs: List[Any] = field(default_factory=list)
+    #: program_id -> ProgramGeometry (the real instantiated plans)
+    generated_plans: Dict[str, Any] = field(default_factory=dict)
+    #: stable slot ids in the order they were executed (one per mandatory slot)
+    executed_slots: List[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.selected_plan_ids = [str(plan_id) for plan_id in self.selected_plan_ids]
@@ -85,10 +91,13 @@ class DecisionResult:
             for unit_id, direction in dict(self.motion_directions).items()
         }
         self.generated_geometry_reference = {
-            str(target_id): dict(reference)
-            for target_id, reference in dict(self.generated_geometry_reference).items()
+            str(program_id): dict(reference)
+            for program_id, reference in dict(self.generated_geometry_reference).items()
         }
         self.action_sequence_audit = [dict(item) for item in self.action_sequence_audit]
+        self.motion_programs = list(self.motion_programs)
+        self.generated_plans = dict(self.generated_plans)
+        self.executed_slots = [str(item) for item in self.executed_slots]
 
     @property
     def is_parametric(self) -> bool:
@@ -101,7 +110,7 @@ class DecisionResult:
 
         return {
             "parametric": self.is_parametric,
-            "targets": sorted(self.geometry_parameters),
+            "programs": sorted(self.generated_plans),
             "primitive_types": dict(sorted(self.selected_primitive_types.items())),
             "decompositions": dict(sorted(self.selected_decompositions.items())),
             "merged_groups": [list(group) for group in self.merged_target_groups],

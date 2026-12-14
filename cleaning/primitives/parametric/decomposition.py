@@ -270,3 +270,61 @@ def parts_cover_region(
         union |= np.asarray(part, dtype=bool)
     difference = int(np.logical_xor(union, region).sum())
     return difference == 0, difference
+
+
+def decomposition_records(
+    region_mask: np.ndarray,
+    tool_profile: ToolProfile,
+    *,
+    modes: Sequence[str] = ("split_by_constriction", "split_by_concavity"),
+    max_parts: int = 4,
+    min_part_area_px: int = 200,
+) -> List[Dict[str, object]]:
+    """Declared decompositions of one target mask, with real part masks.
+
+    ``whole`` is never returned: it is the explicit no-decomposition
+    organisation, not a decomposition record.  A mode whose real partition has
+    fewer than two parts is not offered (the old "split failed -> whole" rule
+    is gone).  Every returned entry carries the actual parts so the decision
+    layer can present that decomposition as an organisation action.
+    """
+
+    region = np.asarray(region_mask, dtype=bool)
+    if not region.any():
+        return []
+    records: List[Dict[str, object]] = []
+    for mode in modes:
+        params = DecompositionParameters(
+            mode=str(mode), max_parts=int(max_parts), min_part_area_px=int(min_part_area_px)
+        )
+        parts, effective = decompose_region(region, params, tool_profile)
+        if str(effective) != str(mode) or len(parts) < 2:
+            continue
+        complete, difference = parts_cover_region(parts, region)
+        if not complete:
+            raise ParametricGeometryError(
+                f"decomposition {mode!r} left {difference} region pixels unassigned"
+            )
+        entry_parts = []
+        for index, part in enumerate(parts):
+            part_mask = np.asarray(part, dtype=bool)
+            ys, xs = np.nonzero(part_mask)
+            y0, y1 = int(ys.min()), int(ys.max()) + 1
+            x0, x1 = int(xs.min()), int(xs.max()) + 1
+            entry_parts.append(
+                {
+                    "part_id": f"part:{index}",
+                    "mask": np.ascontiguousarray(part_mask[y0:y1, x0:x1]),
+                    "local_offset_xy": [int(x0), int(y0)],
+                    "area_px": int(part_mask.sum()),
+                }
+            )
+        records.append(
+            {
+                "decomposition_id": str(mode),
+                "mode": str(effective),
+                "parameters": params.as_dict(),
+                "parts": entry_parts,
+            }
+        )
+    return records

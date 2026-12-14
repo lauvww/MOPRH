@@ -13,12 +13,28 @@ def _pose_record(pose):
     return {"x": pose.x, "y": pose.y, "heading_rad": pose.heading_rad}
 
 
-def _unit_index(task_set):
-    return {unit.unit_id: unit for unit in task_set.units()}
+def _unit_index(decision_result):
+    """Index real units from the decision's generated plans (never re-derive)."""
+
+    index = {}
+    generated = getattr(decision_result, "generated_plans", None) or {}
+    for program in generated.values():
+        for component in program.components:
+            for unit in component.plan.motion_units:
+                if unit.unit_id in index:
+                    raise ValueError(
+                        f"generated plans repeat unit_id {unit.unit_id!r}"
+                    )
+                index[unit.unit_id] = unit
+    return index
 
 
 def assemble_routes(task_set, decision_result):
     """Read the selected units in result order; never creates or edits a choice.
+
+    Units come from the decision's ``generated_plans`` (the real instantiated
+    geometry), never re-derived.  ``task_set`` is kept only for the exported
+    frame metadata.
 
     The unit geometry is deep-copied so the exporter cannot mutate the contract
     in place, and no field is recomputed: a route is exactly what was selected.
@@ -28,7 +44,7 @@ def assemble_routes(task_set, decision_result):
     selected = list(decision_result.selected_unit_ids)
     if len(order) != len(selected) or set(order) != set(selected):
         raise ValueError("route assembly requires execution_order to cover selected units exactly")
-    units = _unit_index(task_set)
+    units = _unit_index(decision_result)
     routes = []
     for sequence_index, unit_id in enumerate(order):
         if unit_id not in units:
@@ -68,7 +84,7 @@ def assemble_routes(task_set, decision_result):
 def assemble_transitions(task_set, decision_result):
     """Describe the selected visit-to-visit connections without replanning them."""
 
-    units = _unit_index(task_set)
+    units = _unit_index(decision_result)
     transitions = []
     for source_id, target_id in zip(
         decision_result.execution_order, decision_result.execution_order[1:]
@@ -95,7 +111,7 @@ def assemble_initial_leg(task_set, decision_result, initial_pose=None):
 
     if initial_pose is None or not decision_result.execution_order:
         return None
-    units = _unit_index(task_set)
+    units = _unit_index(decision_result)
     first_id = decision_result.execution_order[0]
     if first_id not in units:
         raise ValueError(f"DecisionResult refers to unknown unit_id {first_id!r}")

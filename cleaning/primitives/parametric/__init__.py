@@ -65,6 +65,9 @@ from .decomposition import (
 from .merge import (
     MergeFeasibility,
     check_merge_feasibility,
+    aligned_group_masks,
+    combined_box,
+    cross_target_adjacency,
     merged_region,
     target_gap_px,
 )
@@ -149,6 +152,9 @@ __all__ = [
     "instantiate_decomposed_plan",
     "instantiate_merged_plan",
     "instantiate_request",
+    "aligned_group_masks",
+    "combined_box",
+    "cross_target_adjacency",
     "merged_region",
     "parameters_from_dict",
     "parts_cover_region",

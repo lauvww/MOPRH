@@ -1,9 +1,3 @@
 # Decision entry point: cost model + transition calibration.
 # Inherits every value from base.yaml; this file is the domain entry point.
 extends: base.yaml
-
-# Fixed search budget; never selected using test performance.
-joint_search:
-  beam_width: 32
-  proposals_per_source: 8
-  seed: 0

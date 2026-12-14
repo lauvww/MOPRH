@@ -57,7 +57,7 @@ class SplitManifest:
 
     def as_dict(self) -> Dict[str, object]:
         return {
-            "artifact": "rrnco_adapter_training_split",
+            "artifact": "joint_motion_policy_split",
             "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "method": (
                 "scene_groups.json union-find components (GT IoU >= 0.45) assigned "

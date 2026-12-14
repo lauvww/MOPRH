@@ -101,7 +101,7 @@ def _structural_task_set():
         motion_plans=[branch, horizontal, vertical],
     )
     return CandidateTaskSet(
-        schema_version="candidate-task-set/2.0",
+        schema_version="candidate-task-set/2.1",
         task_id="task-structure",
         coordinate_frame="image_pixels",
         tool_profile={"deployment_mm_per_px": 0.2},
@@ -160,7 +160,7 @@ def test_a_group_with_a_single_plan_is_rejected():
     lone = _plan(f"{TARGET}:plan:000-solo", [[[0, 0], [3, 0]]], "area")
     with pytest.raises(ValueError, match="a group with nothing to choose between"):
         CandidateTaskSet(
-            schema_version="candidate-task-set/2.0",
+            schema_version="candidate-task-set/2.1",
             task_id="t",
             coordinate_frame="image_pixels",
             tool_profile={},

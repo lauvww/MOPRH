@@ -1,19 +1,16 @@
-"""Cached CandidateTaskSet corpus and its manifest.
+"""Static planning-input corpus with a new cache schema and path.
 
-The trainer consumes ``DecisionProblem`` objects built from task sets that were
-produced *ahead of time* by ``scripts/build_training_task_sets.py``. That split of
-responsibilities is deliberate: the decision layer may only read a
-CandidateTaskSet, so the trainer never imports the representation pipeline.
+What is cached: the read-only static planning inputs built from the original
+``CandidateTaskSet`` (the ``DecisionProblem`` static view including its pure-data
+``PlanningDomain`` and static skill graph).  Deterministic geometry facts remain
+pure functions of the domain and are probed lazily with a read-only cache per
+problem; no "all rollouts share one selected geometry" and no stale problem is
+cached.
 
-Two facts the corpus proves on load, because a stale cache would silently train
-on the wrong data:
-
-* every instance in ``MANIFEST.json`` exists and its JSON/NPZ hashes match;
-* the tool profile recorded in the manifest is the repository's calibration.
-
-The built problems are cached in memory: building one costs about 0.4 s and
-holds a few megabytes of coverage geometry, and every epoch re-reads the same
-corpus.
+Old pickles and reference costs are not read.  The new cache lives under
+``data/morph_task_sets`` with its own manifest schema identifier, built once by
+``scripts/build_planning_cache.py``.  ``load_planning_input`` is the training
+main-chain entry point.
 """
 
 from __future__ import annotations
@@ -29,15 +26,15 @@ from ..cost_model import load_execution_cost_model
 from ..problem_builder import build_decision_problem
 from ...interfaces.candidate_task_set_io import load_candidate_task_set
 
+CACHE_SCHEMA = "morph-planning-input/1"
+
 
 class CorpusError(RuntimeError):
-    """The cached corpus is missing, incomplete or does not match its manifest."""
+    """The corpus is missing, incomplete or does not match its manifest."""
 
 
 @dataclass(frozen=True)
 class DatasetInstance:
-    """One cached task set, as the manifest declares it."""
-
     instance_id: str
     split: str
     json_path: Path
@@ -47,8 +44,9 @@ class DatasetInstance:
     plans: int
     units: int
     empty: bool
-    problem_path: Optional[Path] = None
-    problem_sha256: str = ""
+    planning_path: Optional[Path] = None
+    planning_sha256: str = ""
+    planning_schema: str = ""
     excluded: bool = False
     exclusion_reason: str = ""
     nodes: int = 0
@@ -63,7 +61,7 @@ def _sha256(path: Path) -> str:
 
 
 class TaskSetCorpus:
-    """Read-only view over ``data/task_sets`` with a bounded problem cache."""
+    """Read-only view over the static planning-input corpus."""
 
     def __init__(
         self, directory, *, verify_hashes: bool = True, problem_cache_size: int = 8
@@ -74,9 +72,14 @@ class TaskSetCorpus:
         if not manifest_path.is_file():
             raise CorpusError(
                 f"no corpus manifest at {manifest_path}; run "
-                "`./.conda/bin/python scripts/build_training_task_sets.py` first"
+                "`./.conda/bin/python scripts/build_data_cache.py` first"
             )
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if payload.get("schema") != CACHE_SCHEMA:
+            raise CorpusError(
+                f"{manifest_path}: schema {payload.get('schema')!r} is not {CACHE_SCHEMA!r}; "
+                "old problem pickles are not read, rebuild with scripts/build_data_cache.py"
+            )
         self.manifest_path = manifest_path
         self.manifest = payload
         self.manifest_sha256 = _sha256(manifest_path)
@@ -102,10 +105,13 @@ class TaskSetCorpus:
                 plans=int(item["plans"]),
                 units=int(item["units"]),
                 empty=bool(item["empty"]),
-                problem_path=(
-                    self.directory / str(item["problem"]) if item.get("problem") else None
+                planning_path=(
+                    self.directory / str(item["planning_input"])
+                    if item.get("planning_input")
+                    else None
                 ),
-                problem_sha256=str(item.get("problem_sha256", "")),
+                planning_sha256=str(item.get("planning_sha256", "")),
+                planning_schema=str(item.get("planning_schema", "")),
                 excluded=bool(item.get("excluded", False)),
                 exclusion_reason=str(item.get("exclusion_reason", "")),
                 nodes=int(item.get("nodes", 0)),
@@ -118,8 +124,6 @@ class TaskSetCorpus:
         self._task_sets: Dict[str, object] = {}
         self.problem_cache_hits = 0
         self.problem_cache_misses = 0
-
-    # -- lookups --------------------------------------------------------------
 
     def __len__(self) -> int:
         return len(self.instances)
@@ -134,8 +138,6 @@ class TaskSetCorpus:
             raise CorpusError(f"{instance_id} is not in the corpus manifest") from exc
 
     def counts(self) -> Dict[str, int]:
-        """Declared target/plan/unit totals, used by the split manifest."""
-
         return {
             "instances": len(self.instances),
             "empty": sum(1 for item in self.instances.values() if item.empty),
@@ -150,8 +152,6 @@ class TaskSetCorpus:
             "units": sum(item.units for item in self.instances.values()),
         }
 
-    # -- lazy artefacts -------------------------------------------------------
-
     def load_task_set(self, instance_id: str):
         if instance_id not in self._task_sets:
             record = self.instance(instance_id)
@@ -161,14 +161,6 @@ class TaskSetCorpus:
         return self._task_sets[instance_id]
 
     def _remember(self, instance_id: str, problem) -> None:
-        """Keep a bounded LRU of built problems so a pass cannot grow unbounded.
-
-        The dense cases hold hundreds of megabytes of coverage geometry each, so
-        caching every instance of a 135-instance corpus would trade a load-time
-        cost for a memory cost. The cap keeps the working set small while still
-        making a repeated lookup free.
-        """
-
         self._problems[instance_id] = problem
         self._problem_order.append(instance_id)
         while len(self._problem_order) > self.problem_cache_size:
@@ -176,33 +168,26 @@ class TaskSetCorpus:
             if oldest != instance_id:
                 self._problems.pop(oldest, None)
 
-    def load_problem(self, instance_id: str):
-        """Return the instance's ``DecisionProblem``, from the disk cache if present.
-
-        The cache is a pickle of a *pure* function of the task set, keyed by that
-        task set's own hashes in the manifest, so a regenerated task set can never
-        be served a stale problem: the hash check below fails and the cache is
-        rebuilt from the (already hash-verified) task set.
-
-        Building is the expensive path: it inflates every coverage mask out of the
-        archive. Unpickling is the fast path, and it is what makes many epochs
-        over the same corpus affordable.
-        """
+    def load_planning_input(self, instance_id: str):
+        """Load the static planning input (DecisionProblem w/ domain + graph)."""
 
         problem = self._problems.get(instance_id)
         if problem is not None:
             return problem
         record = self.instance(instance_id)
-        if record.problem_path is not None and record.problem_path.is_file():
-            payload = record.problem_path.read_bytes()
-            if (
-                not record.problem_sha256
-                or hashlib.sha256(payload).hexdigest() == record.problem_sha256
-            ):
-                problem = pickle.loads(payload)
-                self._remember(instance_id, problem)
-                self.problem_cache_hits += 1
-                return problem
+        if record.planning_path is not None and record.planning_path.is_file():
+            if record.planning_schema != CACHE_SCHEMA:
+                raise CorpusError(
+                    f"{instance_id}: planning input schema {record.planning_schema!r} "
+                    f"is not {CACHE_SCHEMA!r}"
+                )
+            payload = record.planning_path.read_bytes()
+            if hashlib.sha256(payload).hexdigest() != record.planning_sha256:
+                raise CorpusError(f"{instance_id}: planning input hash differs from manifest")
+            problem = pickle.loads(payload)
+            self._remember(instance_id, problem)
+            self.problem_cache_hits += 1
+            return problem
         task_set = self.load_task_set(instance_id)
         tool_profile = dict(task_set.tool_profile or {})
         mm_per_px = tool_profile.get("deployment_mm_per_px")
@@ -218,8 +203,6 @@ class TaskSetCorpus:
         return problem
 
     def cost_model(self, instance_id: str):
-        """The one execution-cost model for this instance's tool profile."""
-
         task_set = self.load_task_set(instance_id)
         return load_execution_cost_model(
             float(task_set.tool_profile["deployment_mm_per_px"])
@@ -229,9 +212,14 @@ class TaskSetCorpus:
         return len(self._problems)
 
 
-def resolve_corpus(task_set_dir, *, verify_hashes: bool = True) -> TaskSetCorpus:
-    """Load the corpus from a configured directory, with an explicit error."""
+def load_planning_input(task_set_dir, instance_id: str, *, verify_hashes: bool = True):
+    """The training main-chain loader: static planning input for one instance."""
 
+    corpus = resolve_corpus(task_set_dir, verify_hashes=verify_hashes)
+    return corpus.load_planning_input(instance_id)
+
+
+def resolve_corpus(task_set_dir, *, verify_hashes: bool = True) -> TaskSetCorpus:
     directory = Path(task_set_dir)
     if not directory.is_absolute():
         directory = Path(_repository_root()) / directory
@@ -243,8 +231,6 @@ def _repository_root() -> Path:
 
 
 def empty_instances(corpus: TaskSetCorpus) -> List[str]:
-    """Instances with no motion units: evaluation-only, never training samples."""
-
     return sorted(
         instance_id
         for instance_id, item in corpus.instances.items()
@@ -253,8 +239,6 @@ def empty_instances(corpus: TaskSetCorpus) -> List[str]:
 
 
 def excluded_instances(corpus: TaskSetCorpus) -> List[str]:
-    """Instances the manifest excludes from any split, with the reason it recorded."""
-
     return sorted(
         instance_id
         for instance_id, item in corpus.instances.items()
@@ -263,8 +247,6 @@ def excluded_instances(corpus: TaskSetCorpus) -> List[str]:
 
 
 def usable_instances(corpus: TaskSetCorpus, *, split: Optional[str] = None) -> List[str]:
-    """Non-empty, non-excluded instances: the only ones a split may contain."""
-
     return sorted(
         instance_id
         for instance_id, item in corpus.instances.items()

@@ -19,6 +19,7 @@ from cleaning.interfaces.candidate_task_set_io import (
     load_candidate_task_set,
     save_candidate_task_set,
 )
+from cleaning.representation.domain_builder import build_planning_domain
 
 
 def _unit(plan_id, slot, variant, coverage_mask, origin=(8, 9)):
@@ -76,8 +77,25 @@ def _task_set():
         coverage_requirement={"minimum_fraction": 0.5},
         motion_plans=plans,
     )
+    domain = build_planning_domain(
+        task_id="task-A",
+        targets=[
+            {
+                "target_id": "target-A",
+                "mask": np.ones((2, 2), dtype=bool),
+                "origin_xy": [8, 9],
+                "branch_paths": [],
+            }
+        ],
+        tool_profile={
+            "deployment_mm_per_px": 0.2,
+            "effective_coverage_diameter_px": 150.0,
+            "route_spacing_px": 120.0,
+            "turn_threshold_deg": 30.0,
+        },
+    )
     return CandidateTaskSet(
-        schema_version="candidate-task-set/2.0",
+        schema_version="candidate-task-set/2.1",
         task_id="task-A",
         coordinate_frame="image_pixels",
         coordinate_unit="px",
@@ -92,6 +110,7 @@ def _task_set():
             )
         ],
         metadata={"generator": "test"},
+        planning_domain=domain,
     )
 
 
@@ -103,7 +122,7 @@ def test_roundtrip_preserves_plans_units_and_geometry(tmp_path):
 
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     assert payload["geometry_archive"] == "task.npz"
-    assert payload["schema_version"] == "candidate-task-set/2.0"
+    assert payload["schema_version"] == "candidate-task-set/2.1"
 
     restored = load_candidate_task_set(json_path)
     assert restored.task_id == original.task_id
@@ -129,6 +148,16 @@ def test_roundtrip_preserves_plans_units_and_geometry(tmp_path):
     np.testing.assert_array_equal(
         restored.targets[0].region_geometry["mask"],
         original.targets[0].region_geometry["mask"],
+    )
+    restored_domain = restored.planning_domain
+    assert restored_domain is not None
+    assert restored_domain.targets["target-A"].origin_xy == (8, 9)
+    np.testing.assert_array_equal(
+        restored_domain.target_masks["target-A"],
+        original.planning_domain.target_masks["target-A"],
+    )
+    assert restored_domain.targets["target-A"].primitives == (
+        original.planning_domain.targets["target-A"].primitives
     )
 
 

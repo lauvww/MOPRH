@@ -36,6 +36,7 @@ PRIMITIVE_SCALAR_KEYS = frozenset(
         "direction",
         "sample_step_px",
         "contour_count",
+        "branch_count",
         "frame",
         "origin_xy",
     }

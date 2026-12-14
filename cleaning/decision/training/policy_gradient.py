@@ -1,23 +1,13 @@
-"""One policy-gradient update over a group of rollouts, adapter-only.
+"""One policy-gradient update over a group of joint rollouts, adapter-only.
 
-The frozen contract is enforced here, not assumed:
-
-* the optimizer receives ``policy.adapter_parameters()`` and nothing else, and
-  their total element count must equal the declared adapter size (22,530). A
-  mismatch is a hard error: silently training a differently-shaped adapter would
-  make every reported number meaningless;
-* every pretrained tensor is snapshotted on construction and compared after every
-  epoch; a non-zero ``max|delta|`` raises instead of warning, because that means
-  the freeze leaked;
-* every pretrained gradient is asserted to be absent or zero.
-
-The loss is the cost-referenced REINFORCE objective::
-
-    L = -mean(A_k * log p_k) - beta * mean(H_k)
-
-Advantages are detached floats (the reward is measured, never differentiated),
-so the only terms carrying gradient are the sampled log-probabilities and the
-entropies. Gradients are clipped before ``optimizer.step()``.
+* the optimizer collects ``adapter.*`` parameters only -- the parameter count
+  is derived from the live module, never hard-coded;
+* frozen correctness is verified by **one real update**: the trainer snapshots
+  pretrained weights once when it starts and compares once after the first
+  optimizer step (not every epoch, not per step);
+* every pretrained gradient must be absent/zero after backward;
+* advantages are detached floats; only sampled log-probabilities and entropies
+  carry gradient; gradients are clipped before ``optimizer.step()``.
 """
 
 from __future__ import annotations
@@ -27,38 +17,8 @@ from typing import Dict, List, Sequence
 
 import torch
 
-from ..models.rrnco.features import NODE_FEATURE_DIM
-from ..models.rrnco.network import MotionFeatureAdapter, RrncoJointPolicy
-from .reward import RewardError, build_loss
-
-#: The adapter as it existed before the parametric extension: the node-feature
-#: projection, the node-feature bias and the cost weight. Kept as a named
-#: constant because it is a *format*, not a size that happens to have had this
-#: value once: checkpoint loading uses it to recognise a legacy adapter.
-LEGACY_ADAPTER_PARAMETER_COUNT = 22530
-
-
-def declared_adapter_parameter_count(policy: RrncoJointPolicy | None = None) -> int:
-    """The adapter's true size, read from the policy when one is available.
-
-    The count is *derived*: from the live policy if given, otherwise from a fresh
-    adapter at the declared architecture. A hard-coded integer would silently
-    stop describing the adapter the moment either branch changed, which is the
-    failure this function exists to prevent.
-    """
-
-    if policy is not None:
-        return int(policy.adapter_parameter_count())
-    from ..models.rrnco.network import RrncoArchitecture
-
-    probe = MotionFeatureAdapter(
-        RrncoArchitecture().embed_dim, NODE_FEATURE_DIM
-    )
-    return int(sum(parameter.numel() for parameter in probe.parameters()))
-
-
-#: Declared size of the adapter *including* the parametric geometry branches.
-ADAPTER_PARAMETER_COUNT = declared_adapter_parameter_count()
+from ..models.rrnco.network import RrncoJointPolicy
+from .reward import build_loss
 
 
 class FrozenParameterError(RuntimeError):
@@ -66,7 +26,7 @@ class FrozenParameterError(RuntimeError):
 
 
 class AdapterShapeError(RuntimeError):
-    """The optimised parameter set is not exactly the declared adapter."""
+    """The optimised parameter set is not exactly the adapter."""
 
 
 @dataclass(frozen=True)
@@ -88,8 +48,6 @@ class AdamWSettings:
 
 @dataclass
 class StepMetrics:
-    """What one update actually did, as numbers a report can cite."""
-
     loss: float = float("nan")
     policy_loss: float = float("nan")
     entropy_mean: float = float("nan")
@@ -109,20 +67,27 @@ class StepMetrics:
 def adapter_optimizer(
     policy: RrncoJointPolicy, settings: AdamWSettings
 ) -> torch.optim.Optimizer:
-    """AdamW over ``adapter.*`` only, with the declared parameter count asserted."""
+    """AdamW over ``adapter.*`` only; count derives from the live module."""
 
     trainable = [
-        parameter for parameter in policy.adapter_parameters() if parameter.requires_grad
+        parameter
+        for name, parameter in policy.named_parameters()
+        if name.startswith("adapter.") and parameter.requires_grad
     ]
     if not trainable:
         raise AdapterShapeError("no adapter parameter requires a gradient")
+    expected = int(policy.adapter_parameter_count())
     count = int(sum(parameter.numel() for parameter in trainable))
-    if count != ADAPTER_PARAMETER_COUNT:
+    if count != expected:
         raise AdapterShapeError(
-            f"the optimiser would train {count} parameters, but the declared adapter "
-            f"has {ADAPTER_PARAMETER_COUNT}; refusing to start"
+            f"the optimiser would train {count} parameters, but the live adapter has "
+            f"{expected}; refusing to start"
         )
-    frozen = [parameter for parameter in policy.pretrained_parameters() if parameter.requires_grad]
+    frozen = [
+        name
+        for name, parameter in policy.named_parameters()
+        if not name.startswith("adapter.") and parameter.requires_grad
+    ]
     if frozen:
         raise AdapterShapeError(
             f"{len(frozen)} pretrained parameter(s) have requires_grad=True; the "
@@ -138,7 +103,7 @@ def adapter_optimizer(
 
 
 class FrozenGuard:
-    """Snapshot the pretrained tensors and prove they never move."""
+    """Snapshot pretrained tensors once and prove they never move."""
 
     def __init__(self, policy: RrncoJointPolicy) -> None:
         self._names: List[str] = []
@@ -162,7 +127,9 @@ class FrozenGuard:
             parameter = current.get(name)
             if parameter is None:
                 raise FrozenParameterError(f"pretrained parameter {name} disappeared")
-            delta = float((parameter.detach() - reference).abs().max()) if reference.numel() else 0.0
+            if reference.numel() == 0:
+                continue
+            delta = float((parameter.detach() - reference.to(parameter.device)).abs().max())
             largest = max(largest, delta)
         return largest
 
@@ -204,38 +171,41 @@ def apply_group_update(
     advantages: Sequence[float],
     beta: float,
     gradient_clip_norm: float,
+    verify_pretrained: bool = True,
 ) -> StepMetrics:
-    """Backpropagate one group's loss, clip, step, and prove the freeze held."""
+    """Backpropagate one group's loss, clip, step; optionally verify freeze."""
 
-    adapter = [parameter for parameter in policy.adapter_parameters() if parameter.requires_grad]
+    adapter = [
+        parameter
+        for name, parameter in policy.named_parameters()
+        if name.startswith("adapter.") and parameter.requires_grad
+    ]
     before = _parameter_vector(adapter)
     optimizer.zero_grad(set_to_none=True)
     loss = build_loss(log_probabilities, entropies, advantages, beta=beta)
     loss.backward()
-
     pretrained_gradient = guard.pretrained_gradient_norm(policy)
     gradients = [parameter.grad for parameter in adapter if parameter.grad is not None]
     if not gradients:
         raise AdapterShapeError("the adapter received no gradient")
     norm_before = float(torch.linalg.vector_norm(torch.stack([g.norm() for g in gradients])))
-
-    # ``clip_grad_norm_`` scales in place, so ``norm_before`` is the honest
-    # pre-clip magnitude and the returned value is the applied one.
     clipped = torch.nn.utils.clip_grad_norm_(adapter, float(gradient_clip_norm))
     optimizer.step()
     after = _parameter_vector(adapter)
-
     change = float((after - before).abs().max())
     scale = float(before.abs().max().clamp_min(1e-12))
-    delta_pretrained = guard.max_delta(policy)
-    if delta_pretrained != 0.0:
-        raise FrozenParameterError(
-            f"pretrained parameters moved by {delta_pretrained:.3e} during one step"
-        )
-
+    delta_pretrained = 0.0
+    if verify_pretrained:
+        delta_pretrained = guard.max_delta(policy)
+        if delta_pretrained != 0.0:
+            raise FrozenParameterError(
+                f"pretrained parameters moved by {delta_pretrained:.3e} during the update"
+            )
     with torch.no_grad():
         advantage_tensor = torch.tensor(
-            list(advantages), dtype=log_probabilities[0].dtype, device=log_probabilities[0].device
+            list(advantages),
+            dtype=log_probabilities[0].dtype,
+            device=log_probabilities[0].device,
         )
         policy_loss = -(advantage_tensor * torch.stack(list(log_probabilities))).mean()
         entropy_mean = torch.stack(list(entropies)).mean()
@@ -249,7 +219,7 @@ def apply_group_update(
         adapter_parameter_change=change,
         adapter_parameter_relative_change=change / scale if scale > 0 else 0.0,
         pretrained_gradient_norm=float(pretrained_gradient),
-        pretrained_max_delta=delta_pretrained,
+        pretrained_max_delta=float(delta_pretrained),
         trained_parameters=int(sum(parameter.numel() for parameter in adapter)),
         advantages=[float(value) for value in advantages],
     )

@@ -33,7 +33,7 @@ from cleaning.primitives.motion_unit_builder import unit_descriptors
 from cleaning.representation.pipeline import build_candidate_task_set
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "golden_00c1387"
-MASK_REL = "masks/val/001-20260526.png"
+MASK_REL = "masks/val/179-20260811.png"
 MODEL = ExecutionCostModel(50.0, 120.0, 0.4, 0.25, 0.2, 30.0)
 RADIUS_PX = 75.0
 
@@ -43,7 +43,7 @@ _REQUIRED_PLANS = ("skeleton_traversal", "contour_following", "lawnmower", "spir
 def _task_set():
     mask = np.array(Image.open(FIXTURES / MASK_REL)) > 0
     settings = load_representation_settings()
-    return build_candidate_task_set(mask, settings, task_id="val-001")
+    return build_candidate_task_set(mask, settings, task_id="val-179")
 
 
 def _forward_units(plan):

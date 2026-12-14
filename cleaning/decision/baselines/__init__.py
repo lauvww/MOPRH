@@ -1,11 +1,11 @@
-"""Control arms: a declaration reader and a cost-only search.
+"""Fixed-geometry control arms, isolated from the main policy and training.
 
-Both are measured against the learned joint decoder on identical problems.
-Neither is a formal decision model: ``DeclaredGeometryBaseline`` reads the
-declared order, ``JointCostBaseline`` searches by cost with no neural proposal.
+``JointCostBaseline`` is the old fixed-geometry beam search over an existing
+``DecisionProblem``.  It is only run by the standalone evaluation script
+``scripts/evaluate_fixed_geometry_baseline.py`` and never by ``main.py plan``,
+the joint policy or the trainer.
 """
 
-from .declared_geometry import DeclaredGeometryBaseline
 from .joint_cost import JointCostBaseline
 
-__all__ = ["DeclaredGeometryBaseline", "JointCostBaseline"]
+__all__ = ["JointCostBaseline"]

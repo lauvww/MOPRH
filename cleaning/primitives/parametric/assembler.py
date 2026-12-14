@@ -416,45 +416,84 @@ def instantiate_merged_plan(
     tool_profile: ToolProfile,
     *,
     plan_key: Optional[PlanKey] = None,
+    origins: Optional[Dict[str, Tuple[int, int]]] = None,
     allowed_region: Optional[np.ndarray] = None,
 ) -> InstantiatedPlan:
     """One sweep across the targets of ``params.merge_group``.
 
-    The merge is refused with a measured reason when the targets are not within
-    a tool diameter, or when the merged sweep leaves the allowed region. An
-    unchecked merge is recorded as unchecked, never as verified.
+    Source crops are aligned through their origins before the gap is measured or
+    the union is taken.  The requirement is the exact union of the source masks
+    (no morphological bridge); the adjacency gate requires the whole group's
+    adjacency graph to be connected.
     """
 
+    from .merge import aligned_group_masks
+
     feasibility = check_merge_feasibility(
-        masks_by_target, params, tool_profile, allowed_region=allowed_region
+        masks_by_target,
+        params,
+        tool_profile,
+        origins=origins,
+        allowed_region=allowed_region,
     )
     if not feasibility.feasible:
         raise ParametricGeometryError(
             f"merge {list(params.merge_group)} is infeasible: {feasibility.reason}"
         )
-    combined = merged_region(
-        masks_by_target[params.merge_group[0]], masks_by_target[params.merge_group[1]]
+    aligned, shared_origin = aligned_group_masks(
+        masks_by_target, origins, list(params.merge_group)
     )
-    for name in params.merge_group[2:]:
-        combined = merged_region(combined, masks_by_target[name])
-    candidate = _area_candidate(
-        combined, resolve_layout_for_region(area_params, combined, tool_profile), tool_profile
+    combined = np.zeros_like(aligned[0], dtype=bool)
+    for mask in aligned:
+        combined |= mask
+    # The shared crop origin matches the first key's declared origin only when
+    # the group shares a crop; keep the exact first-crop origin for the plan key.
+    key_base = (
+        PlanKey() if plan_key is None else plan_key
+    )
+    origin_xy = tuple(int(v) for v in key_base.origin_xy)
+    if origin_xy == (0, 0):
+        origin_xy = shared_origin
+    key = _key(
+        PlanKey(
+            target_id=key_base.target_id,
+            plan_id=key_base.plan_id,
+            alternative_group_id=key_base.alternative_group_id,
+            origin_xy=origin_xy,
+            execution_role=key_base.execution_role,
+        ),
+        _MERGE,
+        {"merge": params.as_dict(), "area": area_params.as_dict()},
     )
     parameters = {
         "kind": "merge",
         "merge": params.as_dict(),
         "area": area_params.as_dict(),
     }
-    key = _key(plan_key, _MERGE, parameters)
-    reference = _reference(
-        _MERGE, parameters, tool_profile, target_id=key.target_id, merge=feasibility
+    candidate = _area_candidate(
+        combined, resolve_layout_for_region(area_params, combined, tool_profile), tool_profile
     )
+    reference = _reference(
+        _MERGE,
+        parameters,
+        tool_profile,
+        target_id=key.target_id,
+        merge=feasibility,
+    )
+    reference["items"] = [
+        {
+            "source_target_id": str(name),
+            "mask_shape": [int(mask.shape[0]), int(mask.shape[1])],
+            "origin_xy": [int(v) for v in shared_origin[:2]],
+        }
+        for name, mask in zip(params.merge_group, aligned)
+    ]
     plan = build_plan_from_candidate(
         candidate,
         target_id=key.target_id,
         plan_id=key.plan_id,
         region_mask=combined,
-        origin=key.origin_xy,
+        origin=shared_origin,
         radius_px=float(tool_profile.radius_px),
         turn_threshold_deg=float(tool_profile.turn_threshold_deg),
         alternative_group_id=key.alternative_group_id,
@@ -899,12 +938,21 @@ def rebuild_from_reference(
             )
         merge = parameters_from_dict({"kind": "merge", **parameters["merge"]})
         area = parameters_from_dict({"kind": "area", **parameters["area"]})
+        origins = None
+        if isinstance(reference.get("items"), list):
+            origins = {}
+            for item in reference["items"]:
+                target = str(item.get("source_target_id", ""))
+                origin = item.get("origin_xy", [0, 0])
+                if target:
+                    origins[target] = (int(origin[0]), int(origin[1]))
         return instantiate_merged_plan(
             masks_by_target,
             merge,
             area,
             tool_profile,
             plan_key=key,
+            origins=origins,
             allowed_region=allowed_region,
         ).plan
     raise ParametricGeometryError(f"unknown parametric geometry family {family!r}")

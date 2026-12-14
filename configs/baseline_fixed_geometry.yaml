@@ -1,0 +1,8 @@
+# Fixed-geometry control arm: old beam search budget over an existing
+# DecisionProblem. Read only by scripts/evaluate_fixed_geometry_baseline.py.
+extends: base.yaml
+
+joint_search:
+  beam_width: 32
+  proposals_per_source: 8
+  seed: 0

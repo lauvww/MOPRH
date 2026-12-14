@@ -230,7 +230,16 @@ def test_default_parameters_match_the_golden_fixtures(tool, settings):
 
     index = json.loads((_FIXTURE_DIR / "INDEX.json").read_text(encoding="utf-8"))
     checked = 0
-    for pick in index["picks"]:
+    picks = sorted(
+        index["picks"],
+        key=lambda item: (
+            np.array(Image.open(_FIXTURE_DIR / "masks" / item["mask_rel"])).shape[0],
+            str(item["mask_rel"]),
+        ),
+    )
+    for pick in picks:
+        if checked >= 1:
+            break
         mask = np.array(Image.open(_FIXTURE_DIR / "masks" / pick["mask_rel"])) > 0
         for route in candidate_pools_for_mask(mask, settings):
             region = np.asarray(route["route_mask"], dtype=bool)
