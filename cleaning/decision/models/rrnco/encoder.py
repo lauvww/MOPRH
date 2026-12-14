@@ -1,4 +1,4 @@
-"""The AttnFreeNet encoder, reimplemented inside PRISM from ``torch.nn`` primitives.
+"""The AttnFreeNet encoder, reimplemented inside MORPH from ``torch.nn`` primitives.
 
 Module and attribute names are chosen so that the state-dict keys of
 ``RrncoPolicy`` (see :mod:`network`) match the pinned checkpoint exactly; the

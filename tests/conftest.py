@@ -4,7 +4,7 @@ The repository root is put on ``sys.path`` so the three top-level packages
 import by their real names: ``cleaning`` (the pipeline), ``utils`` (the frozen
 geometry kernel) and ``tests``. The repository root is *not* itself a package:
 ``/070054`` stays importable as a PEP 420 namespace package so external
-projects can still reach ``PRISM.utils.*``, while ``PRISM.cleaning`` is refused
+projects can still reach ``MORPH.utils.*``, while ``MORPH.cleaning`` is refused
 by the guard in ``cleaning/__init__.py``.
 """
 
@@ -19,6 +19,6 @@ if str(_REPO_ROOT) not in sys.path:
 
 _REPO_PARENT = _REPO_ROOT.parent
 if str(_REPO_PARENT) not in sys.path:
-    # Kept only so the external-interface test can prove ``PRISM.utils`` still
+    # Kept only so the external-interface test can prove ``MORPH.utils`` still
     # imports through the namespace package.
     sys.path.append(str(_REPO_PARENT))

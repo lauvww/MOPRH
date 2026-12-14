@@ -1,4 +1,4 @@
-name: PRISM
+name: MORPH
 channels:
   - pytorch
   - nvidia

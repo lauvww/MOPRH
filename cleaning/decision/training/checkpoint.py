@@ -31,7 +31,20 @@ import torch
 
 from ..models.rrnco.checkpoint_loader import CHECKPOINT_SHA256
 from ..models.rrnco.network import RrncoJointPolicy
-from .policy_gradient import ADAPTER_PARAMETER_COUNT
+from .policy_gradient import ADAPTER_PARAMETER_COUNT, LEGACY_ADAPTER_PARAMETER_COUNT
+
+#: Adapter keys that exist only in the parametric (post-extension) format. A
+#: checkpoint that lacks them is a *legacy* checkpoint: it was trained against
+#: the 22 node columns only, and the extension branches were not there yet.
+PARAMETRIC_ADAPTER_PREFIXES = (
+    "adapter.action_type_embedding.",
+    "adapter.geometry_parameter_encoder.",
+    "adapter.geometry_out.",
+    "adapter.state_projection.",
+)
+
+ADAPTER_FORMAT_PARAMETRIC = "parametric"
+ADAPTER_FORMAT_LEGACY = "legacy"
 
 
 class CheckpointCompatibilityError(RuntimeError):
@@ -95,10 +108,17 @@ class CheckpointMetadata:
     dataset_manifest_hash: str
     code_version: str
     validation_metrics: Dict[str, object]
+    #: ``"legacy"`` (22,530 parameters, node features only) or ``"parametric"``
+    #: (the extension branches are present). Recorded, never inferred at read
+    #: time: a loader that guessed would let a mislabelled file load silently.
+    adapter_format: str = ADAPTER_FORMAT_PARAMETRIC
+    adapter_parameter_count: int = ADAPTER_PARAMETER_COUNT
 
     def as_dict(self) -> Dict[str, object]:
         return {
             "format": "prism/rrnco-adapter/1",
+            "adapter_format": self.adapter_format,
+            "adapter_parameter_count": int(self.adapter_parameter_count),
             "base_checkpoint_sha256": self.base_checkpoint_sha256,
             "model_config": dict(self.model_config),
             "training_config": dict(self.training_config),
@@ -141,7 +161,21 @@ def load_adapter_checkpoint(
     optimizer: Optional[torch.optim.Optimizer] = None,
     expected_base_sha256: str = CHECKPOINT_SHA256,
 ) -> CheckpointMetadata:
-    """Load the adapter into ``policy``; refuse any incompatible checkpoint."""
+    """Load the adapter into ``policy``; refuse any incompatible checkpoint.
+
+    Two formats are accepted, and the format is *recorded* on the returned
+    metadata rather than guessed:
+
+    * ``parametric`` -- every adapter key is present. Loaded strictly.
+    * ``legacy`` -- the pre-extension 22,530-parameter adapter. The missing
+      parametric keys are filled from the model's own initialisation, which
+      zeroes the extension branches' outputs, so the loaded adapter reproduces
+      its original logits exactly. Recorded as ``adapter_format="legacy"``.
+
+    Anything else -- a wrong base, a partially present extension, an unexpected
+    key, a size that is neither format -- raises. Silent acceptance is not on the
+    menu: a half-loaded adapter would answer with random weights.
+    """
 
     path = Path(path)
     if not path.is_file():
@@ -158,19 +192,46 @@ def load_adapter_checkpoint(
     if not isinstance(state, dict) or not state:
         raise CheckpointCompatibilityError(f"{path}: no adapter tensors")
     known = set(adapter_key_set(policy))
-    missing = sorted(known - set(state))
+    parametric_known = {name for name in known if name.startswith(PARAMETRIC_ADAPTER_PREFIXES)}
+    present_parametric = {name for name in state if name.startswith(PARAMETRIC_ADAPTER_PREFIXES)}
     unexpected = sorted(set(state) - known)
-    if missing or unexpected:
+    if unexpected:
         raise CheckpointCompatibilityError(
             f"{path}: adapter keys do not match the model "
-            f"({len(missing)} missing e.g. {missing[:3]}, "
-            f"{len(unexpected)} unexpected e.g. {unexpected[:3]})"
+            f"({len(unexpected)} unexpected e.g. {unexpected[:3]})"
+        )
+    missing = sorted(known - set(state))
+    if present_parametric and len(present_parametric) != len(parametric_known):
+        raise CheckpointCompatibilityError(
+            f"{path}: the parametric extension is only partly present "
+            f"({len(present_parametric)} of {len(parametric_known)} keys); "
+            "a half-migrated adapter has no defined behaviour"
         )
     count = int(sum(tensor.numel() for tensor in state.values()))
-    if count != ADAPTER_PARAMETER_COUNT:
-        raise CheckpointCompatibilityError(
-            f"{path}: adapter has {count} parameters, expected {ADAPTER_PARAMETER_COUNT}"
-        )
+    if present_parametric:
+        adapter_format = ADAPTER_FORMAT_PARAMETRIC
+        expected_count = int(sum(tensor.numel() for tensor in adapter_state_dict(policy).values()))
+        if count != expected_count:
+            raise CheckpointCompatibilityError(
+                f"{path}: parametric adapter has {count} parameters, expected {expected_count}"
+            )
+    else:
+        adapter_format = ADAPTER_FORMAT_LEGACY
+        if count != LEGACY_ADAPTER_PARAMETER_COUNT:
+            raise CheckpointCompatibilityError(
+                f"{path}: adapter has {count} parameters and no parametric keys; a "
+                f"legacy adapter has exactly {LEGACY_ADAPTER_PARAMETER_COUNT}"
+            )
+        if set(missing) != parametric_known:
+            raise CheckpointCompatibilityError(
+                f"{path}: legacy adapter is missing keys outside the parametric "
+                f"extension: {sorted(set(missing) - parametric_known)[:3]}"
+            )
+        if metadata.get("adapter_format", ADAPTER_FORMAT_LEGACY) == ADAPTER_FORMAT_PARAMETRIC:
+            raise CheckpointCompatibilityError(
+                f"{path}: metadata claims a parametric adapter but the parametric "
+                "keys are absent"
+            )
     merged = dict(policy.state_dict())
     merged.update({name: tensor for name, tensor in state.items()})
     result = policy.load_state_dict(merged, strict=True)
@@ -180,6 +241,13 @@ def load_adapter_checkpoint(
             f"{result.missing_keys[:3]} / {result.unexpected_keys[:3]}"
         )
     if optimizer is not None and payload.get("optimizer_state") is not None:
+        if adapter_format != ADAPTER_FORMAT_PARAMETRIC:
+            raise CheckpointCompatibilityError(
+                f"{path}: a legacy checkpoint carries an optimiser state for "
+                f"{LEGACY_ADAPTER_PARAMETER_COUNT} parameters, but the optimiser "
+                f"handed in covers {ADAPTER_PARAMETER_COUNT}; refusing to resume "
+                "an optimiser across formats"
+            )
         optimizer.load_state_dict(payload["optimizer_state"])
     return CheckpointMetadata(
         base_checkpoint_sha256=base,
@@ -190,6 +258,8 @@ def load_adapter_checkpoint(
         dataset_manifest_hash=str(metadata.get("dataset_manifest_hash", "")),
         code_version=str(metadata.get("code_version", "")),
         validation_metrics=dict(metadata.get("validation_metrics", {})),
+        adapter_format=adapter_format,
+        adapter_parameter_count=count,
     )
 
 

@@ -32,6 +32,7 @@ from ..models.rrnco.checkpoint_loader import CHECKPOINT_SHA256
 from ..models.rrnco.loader import load_policy
 from ..models.rrnco.network import RrncoJointPolicy
 from .checkpoint import (
+    ADAPTER_FORMAT_PARAMETRIC,
     CheckpointMetadata,
     adapter_hash,
     code_version,
@@ -651,6 +652,8 @@ class Trainer:
                 for key, value in dict(metrics).items()
                 if key != "rows"
             },
+            adapter_format=ADAPTER_FORMAT_PARAMETRIC,
+            adapter_parameter_count=int(self.policy.adapter_parameter_count()),
         )
 
     def _save_checkpoint(self, path: Path, *, epoch: int, metrics: Dict[str, object]) -> Path:

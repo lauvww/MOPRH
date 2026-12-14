@@ -108,6 +108,84 @@ def plan_execution_descriptors(
     return descriptors
 
 
+def build_plan_from_candidate(
+    candidate,
+    *,
+    target_id: str,
+    plan_id: str,
+    region_mask: np.ndarray,
+    origin,
+    radius_px: float,
+    turn_threshold_deg: float,
+    alternative_group_id: Optional[str] = None,
+    execution_role: str = ExecutionRole.ALTERNATIVE.value,
+    candidate_reference: Optional[dict] = None,
+) -> MotionPlan:
+    """One kernel/parametric candidate -> one complete MotionPlan.
+
+    This is the single place a candidate's passes become units, variants and
+    declared execution components. Both the frozen kernel's candidate pool and
+    the parametric generators call it, so a plan built either way is accounted
+    on exactly one code path. ``candidate_reference`` is recorded verbatim in
+    the plan's descriptors when the geometry is parametric: it is the record
+    that makes the plan rebuildable.
+    """
+
+    region_mask = np.asarray(region_mask, dtype=bool)
+    ox, oy = int(origin[0]), int(origin[1])
+    local_lines = [
+        [[int(point[0]), int(point[1])] for point in line]
+        for line in (candidate.path_polylines or [])
+        if line
+    ]
+    if not local_lines:
+        raise ValueError(f"candidate for plan {plan_id!r} has no path polylines")
+    units = split_candidate_into_units(
+        candidate,
+        target_id=target_id,
+        plan_id=plan_id,
+        path_origin_xy=(ox, oy),
+        region_mask=region_mask,
+        radius_px=radius_px,
+        turn_threshold_deg=turn_threshold_deg,
+    )
+    variants: List = []
+    for unit in units:
+        variants.extend(
+            build_direction_variants(unit, radius_px=radius_px, region_mask=region_mask)
+        )
+    units = variants
+    plan_coverage = coverage_geometry(
+        np.asarray(candidate.coverage_mask, dtype=bool), (ox, oy)
+    )
+    forward_units = sorted(
+        (unit for unit in units if unit.variant_id == "forward"),
+        key=lambda unit: int(unit.raw_descriptors.get("pass_index", 0)),
+    )
+    descriptors = plan_execution_descriptors(
+        local_lines,
+        forward_units,
+        radius_px=radius_px,
+        turn_threshold_deg=turn_threshold_deg,
+    )
+    descriptors["pattern"] = str(getattr(candidate, "pattern", ""))
+    descriptors["candidate_type"] = str(candidate.candidate_type)
+    descriptors["kernel_candidate_descriptors"] = candidate_descriptors(candidate)
+    if candidate_reference is not None:
+        descriptors["parametric_geometry_reference"] = dict(candidate_reference)
+    return MotionPlan(
+        plan_id=plan_id,
+        target_id=target_id,
+        primitive_type=primitive_family(candidate.candidate_type),
+        motion_units=units,
+        execution_role=execution_role,
+        alternative_group_id=alternative_group_id,
+        coverage_geometry=plan_coverage,
+        geometry_validity=validate_plan_geometry(plans_units=units, coverage=plan_coverage),
+        raw_descriptors=descriptors,
+    )
+
+
 def build_motion_plans(
     target_id: str,
     route: dict,
@@ -130,65 +208,16 @@ def build_motion_plans(
     plans: List[MotionPlan] = []
     for index, candidate in enumerate(candidates):
         plan_id = f"{target_id}:plan:{_plan_id_fragment(candidate, index)}"
-        units = split_candidate_into_units(
-            candidate,
-            target_id=target_id,
-            plan_id=plan_id,
-            path_origin_xy=origin,
-            region_mask=region_mask,
-            radius_px=radius_px,
-            turn_threshold_deg=turn_threshold_deg,
-        )
-        variants = []
-        for unit in units:
-            variants.extend(
-                build_direction_variants(
-                    unit, radius_px=radius_px, region_mask=region_mask
-                )
-            )
-        units = variants
-        plan_coverage = coverage_geometry(
-            np.asarray(candidate.coverage_mask, dtype=bool), origin
-        )
-        # The plan's cost components are derived from its own passes plus the
-        # straight moves between them, so a plan and its units always agree.
-        # The kernel's candidate-level accounting is kept alongside as an audit
-        # reference; using it as the plan cost would price travel the units do
-        # not perform.
-        local_lines = [
-            [[int(point[0]), int(point[1])] for point in line]
-            for line in (candidate.path_polylines or [])
-            if line
-        ]
-        # The kernel bills a U-turn between adjacent strips as a *contact
-        # switch*; this pipeline bills it as a turn (the tool stays on the
-        # surface), so the two numbers differ by a declared convention, not by
-        # an error. Both are kept: the kernel values stay in
-        # ``kernel_candidate_descriptors`` for reconciliation.
-        forward_units = sorted(
-            (unit for unit in units if unit.variant_id == "forward"),
-            key=lambda unit: int(unit.raw_descriptors.get("pass_index", 0)),
-        )
-        descriptors = plan_execution_descriptors(
-            local_lines,
-            forward_units,
-            radius_px=radius_px,
-            turn_threshold_deg=turn_threshold_deg,
-        )
-        descriptors["pattern"] = str(getattr(candidate, "pattern", ""))
-        descriptors["candidate_type"] = str(candidate.candidate_type)
-        descriptors["kernel_candidate_descriptors"] = candidate_descriptors(candidate)
         plans.append(
-            MotionPlan(
-                plan_id=plan_id,
+            build_plan_from_candidate(
+                candidate,
                 target_id=target_id,
-                primitive_type=primitive_family(candidate.candidate_type),
-                motion_units=units,
-                execution_role=ExecutionRole.ALTERNATIVE.value,
+                plan_id=plan_id,
+                region_mask=region_mask,
+                origin=origin,
+                radius_px=radius_px,
+                turn_threshold_deg=turn_threshold_deg,
                 alternative_group_id=group_id,
-                coverage_geometry=plan_coverage,
-                geometry_validity=validate_plan_geometry(plans_units=units, coverage=plan_coverage),
-                raw_descriptors=descriptors,
             )
         )
     # A lone plan is not an alternative: promote it to required so the

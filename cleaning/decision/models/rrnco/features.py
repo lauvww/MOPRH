@@ -36,16 +36,58 @@ Feature list (``FEATURE_NAMES`` is the provenance record; order is fixed):
 Total: 22 columns. Cost is also a feature here *and* the decoder's explicit
 logit bias; the feature keeps the encoder aware of a unit's own expense, while
 the bias makes the timing model's influence directly observable step by step.
+
+Parametric extension
+--------------------
+
+The 22 columns above describe a *node*. They cannot describe the geometry the
+decision has chosen for a target, nor the situation (how much work is left, how
+expensive the route has become). Those facts live in a second block that is
+**appended after** the 22 columns, in this order:
+
+* the action-type one-hot (``NUM_ACTION_KINDS`` columns, indices from
+  ``ACTION_KIND_ORDER``);
+* the static geometry block (``GEOMETRY_STATIC_NAMES``: axis index fraction,
+  start side, travel direction, strip order, decomposition mode, merged flag,
+  option count, chosen coverage fraction, family one-hot);
+* the dynamic block (``GEOMETRY_DYNAMIC_NAMES``: remaining required slot
+  fraction, committed group fraction, accumulated cost quantile, step fraction).
+
+The first 22 columns keep their positions, names and meanings exactly. That is
+the condition that lets an adapter trained before the extension load unchanged:
+the extension is fed to a *separate* projection branch (see
+``network.MotionFeatureAdapter.geometry_projection``), so nothing about the
+legacy 22-column path moves. ``FEATURE_DIM`` therefore stays 22 and is the
+legacy projection's input width; ``ALL_FEATURE_DIM`` is what the appended matrix
+has. Renaming or reordering either tuple breaks a trained adapter, so both are
+treated as provenance records.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import torch
+
+from ...action_space.action_schema import (
+    ACTION_KIND_ORDER,
+    NUM_ACTION_KINDS,
+    action_kind_index,
+)
+from ...action_space.state_encoder import (
+    GEOMETRY_DYNAMIC_DIM,
+    GEOMETRY_DYNAMIC_NAMES,
+    GEOMETRY_STATIC_DIM,
+    GEOMETRY_STATIC_NAMES,
+    StateEncodingError,
+    action_kind_vector,
+    assemble_geometry_features,
+    build_dynamic_block,
+    build_geometry_block,
+)
 
 FEATURE_NAMES = (
     "branch",
@@ -72,6 +114,25 @@ FEATURE_NAMES = (
     "plan_internal_cost",
 )
 FEATURE_DIM = len(FEATURE_NAMES)
+#: Number of *node* columns; this is the legacy adapter's input width and never
+#: changes when the parametric block is extended.
+NODE_FEATURE_DIM = len(FEATURE_NAMES)
+
+#: Full column list: the 22 node columns, then the action-type one-hot, then the
+#: geometry state block. ``ALL_FEATURE_DIM`` is the appended matrix's width; the
+#: geometry branch consumes its tail (``GEOMETRY_FEATURE_DIM`` columns).
+ALL_FEATURE_NAMES: tuple = (
+    FEATURE_NAMES
+    + tuple(f"action_kind_{name}" for name in ACTION_KIND_ORDER)
+    + GEOMETRY_STATIC_NAMES
+    + GEOMETRY_DYNAMIC_NAMES
+)
+ALL_FEATURE_DIM = len(ALL_FEATURE_NAMES)
+#: Columns the geometry branch receives, i.e. everything after the node columns
+#: (the action-type one-hot plus the static and dynamic geometry blocks).
+GEOMETRY_BRANCH_DIM = ALL_FEATURE_DIM - NODE_FEATURE_DIM
+#: Columns of the action-type one-hot inside the appended block.
+ACTION_KIND_FEATURE_DIM = NUM_ACTION_KINDS
 
 _FAMILIES = ("branch", "contour", "area")
 _ROLES = ("required", "alternative", "optional")
@@ -290,3 +351,90 @@ def optional_feature_matrix(problem, structure=None) -> torch.Tensor:
     """Convenience accessor used by callers that only need the matrix."""
 
     return build_node_features(problem, structure).matrix
+
+
+@dataclass(frozen=True)
+class ParametricNodeFeatures:
+    """The appended matrix plus the two blocks it was assembled from."""
+
+    matrix: torch.Tensor
+    node_matrix: torch.Tensor
+    geometry_matrix: torch.Tensor
+    action_kind: torch.Tensor
+    names: tuple = ALL_FEATURE_NAMES
+
+    @property
+    def node_dim(self) -> int:
+        return int(self.node_matrix.size(1))
+
+    @property
+    def geometry_dim(self) -> int:
+        return int(self.geometry_matrix.size(1))
+
+
+def build_parametric_node_features(
+    problem,
+    structure,
+    state,
+    *,
+    options=None,
+    choices=None,
+    area_by_target=None,
+    reference_cost_s: float = 0.0,
+) -> ParametricNodeFeatures:
+    """Assemble the full ``(node, ALL_FEATURE_DIM)`` matrix for one step.
+
+    The first ``FEATURE_DIM`` columns are ``build_node_features`` unchanged --
+    byte for byte the same numbers the legacy adapter was trained on. The rest is
+    the action-type one-hot and the geometry state block. When ``options`` is
+    ``None`` the geometry block is all zeros and the action-type one-hot is
+    filled from ``structure``/``state`` alone, so a caller that only wants the
+    appended shape (or a checkpoint compatibility check) needs no geometry.
+    """
+
+    node = build_node_features(problem, structure)
+    count = int(node.matrix.size(0))
+    if count == 0:
+        empty = torch.zeros((0, ALL_FEATURE_DIM))
+        return ParametricNodeFeatures(
+            matrix=empty,
+            node_matrix=empty[:, :NODE_FEATURE_DIM],
+            geometry_matrix=empty[:, NODE_FEATURE_DIM:],
+            action_kind=torch.zeros((0,), dtype=torch.long),
+        )
+    kinds = action_kind_vector(structure, state) if structure is not None else np.zeros(
+        (count,), dtype=np.int64
+    )
+    one_hot = np.zeros((count, NUM_ACTION_KINDS), dtype=np.float32)
+    one_hot[np.arange(count), kinds] = 1.0
+    if options is None:
+        static = np.zeros(
+            (count, GEOMETRY_STATIC_DIM + GEOMETRY_DYNAMIC_DIM), dtype=np.float32
+        )
+    else:
+        block = build_geometry_block(
+            problem,
+            options,
+            choices=choices,
+            area_by_target=(
+                area_by_target() if callable(area_by_target) else area_by_target
+            ),
+        )
+        dynamic = build_dynamic_block(
+            structure, state, reference_cost_s=float(reference_cost_s)
+        )
+        static = assemble_geometry_features(block, dynamic)
+    geometry = np.concatenate([one_hot, static], axis=1).astype(np.float32)
+    if geometry.shape[1] != GEOMETRY_BRANCH_DIM:  # pragma: no cover - shape guard
+        raise StateEncodingError(
+            f"geometry block must have {GEOMETRY_BRANCH_DIM} columns, got {geometry.shape[1]}"
+        )
+    matrix = torch.from_numpy(
+        np.concatenate([node.matrix.numpy(), geometry], axis=1).astype(np.float32)
+    )
+    return ParametricNodeFeatures(
+        matrix=matrix,
+        node_matrix=node.matrix,
+        geometry_matrix=torch.from_numpy(geometry),
+        action_kind=torch.from_numpy(kinds),
+    )

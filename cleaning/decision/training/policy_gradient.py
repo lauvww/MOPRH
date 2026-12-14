@@ -27,11 +27,38 @@ from typing import Dict, List, Sequence
 
 import torch
 
-from ..models.rrnco.network import RrncoJointPolicy
+from ..models.rrnco.features import NODE_FEATURE_DIM
+from ..models.rrnco.network import MotionFeatureAdapter, RrncoJointPolicy
 from .reward import RewardError, build_loss
 
-#: The declared size of ``MotionFeatureAdapter``. Asserted, never inferred.
-ADAPTER_PARAMETER_COUNT = 22530
+#: The adapter as it existed before the parametric extension: the node-feature
+#: projection, the node-feature bias and the cost weight. Kept as a named
+#: constant because it is a *format*, not a size that happens to have had this
+#: value once: checkpoint loading uses it to recognise a legacy adapter.
+LEGACY_ADAPTER_PARAMETER_COUNT = 22530
+
+
+def declared_adapter_parameter_count(policy: RrncoJointPolicy | None = None) -> int:
+    """The adapter's true size, read from the policy when one is available.
+
+    The count is *derived*: from the live policy if given, otherwise from a fresh
+    adapter at the declared architecture. A hard-coded integer would silently
+    stop describing the adapter the moment either branch changed, which is the
+    failure this function exists to prevent.
+    """
+
+    if policy is not None:
+        return int(policy.adapter_parameter_count())
+    from ..models.rrnco.network import RrncoArchitecture
+
+    probe = MotionFeatureAdapter(
+        RrncoArchitecture().embed_dim, NODE_FEATURE_DIM
+    )
+    return int(sum(parameter.numel() for parameter in probe.parameters()))
+
+
+#: Declared size of the adapter *including* the parametric geometry branches.
+ADAPTER_PARAMETER_COUNT = declared_adapter_parameter_count()
 
 
 class FrozenParameterError(RuntimeError):

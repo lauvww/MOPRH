@@ -4,17 +4,17 @@ Three facts are pinned here, all of them observed rather than asserted by
 convention:
 
 * ``cleaning`` is the only importable name of the pipeline package. Importing
-  it as ``PRISM.cleaning`` raises, because two module names would create two
+  it as ``MORPH.cleaning`` raises, because two module names would create two
   copies of every contract class and ``isinstance`` would silently fail across
   them.
 * Class identity *is* shared across all internal modules: whoever builds a
   ``CandidateTaskSet`` and whoever consumes it compare the same class object.
-* ``PRISM.utils`` still imports, because an external project reaches the
+* ``MORPH.utils`` still imports, because an external project reaches the
   frozen kernel through it. That path is a second module object over the same
   file (PEP 420 namespace package, no duplicate source), and the test measures
   the consequence honestly: the geometry functions are pure, so both names
   compute the same numbers. Contract classes must not cross that boundary --
-  which is exactly why ``PRISM.cleaning`` is refused.
+  which is exactly why ``MORPH.cleaning`` is refused.
 """
 
 from __future__ import annotations
@@ -36,14 +36,14 @@ def test_cleaning_imports_under_its_own_name():
     assert hasattr(cleaning, "CandidateTaskSet")
 
 
-def test_importing_the_package_as_prism_cleaning_is_refused():
+def test_importing_the_package_as_morph_cleaning_is_refused():
     sys.path.insert(0, str(REPO_PARENT))
     try:
         with pytest.raises(ImportError, match="must be imported as 'cleaning'"):
-            importlib.import_module("PRISM.cleaning")
+            importlib.import_module("MORPH.cleaning")
     finally:
         sys.path.remove(str(REPO_PARENT))
-        for name in [key for key in list(sys.modules) if key.startswith("PRISM.cleaning")]:
+        for name in [key for key in list(sys.modules) if key.startswith("MORPH.cleaning")]:
             del sys.modules[name]
 
 
@@ -70,13 +70,13 @@ def test_contract_class_identity_is_shared_across_modules():
     assert all(isinstance(node.geometry, dict) for node in problem.nodes)
 
 
-def test_prism_utils_still_imports_for_external_callers():
+def test_morph_utils_still_imports_for_external_callers():
     """The external interface path must keep working over the same source file."""
 
     sys.path.insert(0, str(REPO_PARENT))
     try:
         import utils.workspace as local
-        import PRISM.utils.workspace as external
+        import MORPH.utils.workspace as external
     finally:
         sys.path.remove(str(REPO_PARENT))
 
@@ -92,7 +92,7 @@ def test_prism_utils_still_imports_for_external_callers():
 
 def test_repository_root_is_not_a_package():
     assert not (REPO_ROOT / "__init__.py").exists(), (
-        "the repository root must stay a PEP 420 namespace package so PRISM.utils "
+        "the repository root must stay a PEP 420 namespace package so MORPH.utils "
         "resolves to the same source file as utils"
     )
 

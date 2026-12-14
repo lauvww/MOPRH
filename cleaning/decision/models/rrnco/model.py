@@ -50,6 +50,8 @@ class RrncoDecisionModel(DecisionModel):
         policy=None,
         report: Optional[LoadReport] = None,
         adapter_metadata=None,
+        geometry=None,
+        instantiated_plans=None,
     ) -> None:
         if policy is None:
             policy, report = load_policy(
@@ -64,6 +66,36 @@ class RrncoDecisionModel(DecisionModel):
         self.temperature = float(temperature)
         self.sample = bool(sample)
         self.refine_order = bool(refine_order)
+        #: Optional parametric geometry bundle. ``None`` reproduces the
+        #: pre-extension decoder exactly.
+        self.geometry = geometry
+        #: Plans instantiated from the parametric records, keyed by plan id.
+        self.instantiated_plans: Dict[str, Any] = dict(instantiated_plans or {})
+
+    def with_geometry(self, bundle, *, instantiated_plans=None) -> "RrncoDecisionModel":
+        """A copy of this model that also decides parametric geometry.
+
+        A *copy* rather than a mutation: a model instance's behaviour is part of
+        its identity, and a solver that silently grew a second mode depending on
+        when its attribute was set would be unauditable.
+        """
+
+        return RrncoDecisionModel(
+            policy=self.policy,
+            report=self.report,
+            adapter_metadata=self.adapter_metadata,
+            seed=self.seed,
+            temperature=self.temperature,
+            sample=self.sample,
+            freeze_pretrained=False,
+            refine_order=self.refine_order,
+            geometry=bundle,
+            instantiated_plans=(
+                dict(self.instantiated_plans)
+                if instantiated_plans is None
+                else dict(instantiated_plans)
+            ),
+        )
     # -- inference ------------------------------------------------------------
 
     def solve(self, problem) -> DecisionResult:

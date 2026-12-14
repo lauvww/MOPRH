@@ -488,6 +488,155 @@ def check_execution_order(problem, result) -> List[str]:
     return errors
 
 
+def check_merge_exclusivity(problem, result) -> List[str]:
+    """A merged plan and the targets it merges are mutually exclusive.
+
+    Sweeping two adjacent targets as one plan and *also* sweeping one of them
+    separately executes the shared ground twice. That is not a cost preference,
+    it is a contradiction: the merged plan already claims those pixels. The two
+    are therefore alternatives, and selecting both is an error.
+
+    Target membership is read from the geometry record (``merge_group``) plus the
+    plan's own ``target_id``; no second notion of "which target a plan covers" is
+    introduced here.
+    """
+
+    errors: List[str] = []
+    selected_plans = set(result.selected_plan_ids)
+    by_id = nodes_by_id(problem)
+    groups = [
+        [str(target_id) for target_id in group]
+        for group in list(getattr(result, "merged_target_groups", []) or [])
+    ]
+    for group in groups:
+        if len(group) < 2:
+            errors.append(f"merged_target_groups entry {group} lists fewer than two targets")
+            continue
+        if len(group) != len(set(group)):
+            errors.append(f"merged_target_groups entry {group} lists a target twice")
+    if not groups:
+        return errors
+    # Units of the selected plans, grouped by the target each declares.
+    selected_by_target: Dict[str, List[str]] = {}
+    for unit_id in result.selected_unit_ids:
+        node = by_id.get(unit_id)
+        if node is not None:
+            selected_by_target.setdefault(str(node.target_id), []).append(unit_id)
+    for group in groups:
+        inside = [target for target in group if target in selected_by_target]
+        if not inside:
+            continue
+        # A merged plan legitimately covers every target in its group. It does
+        # so through *one* plan whose units declare the group's own target id.
+        merged_targets = {
+            str(problem.nodes[index].target_id)
+            for index in range(len(problem.nodes))
+            if problem.nodes[index].plan_id in selected_plans
+            and str(problem.nodes[index].target_id) in group
+        }
+        separate = [
+            target
+            for target in inside
+            if any(
+                by_id[unit_id].plan_id not in selected_plans
+                for unit_id in selected_by_target[target]
+                if unit_id in by_id
+            )
+        ]
+        if merged_targets and separate:
+            errors.append(
+                "merged target group "
+                f"{group} is selected together with a separate plan for "
+                f"{sorted(separate)}; a merge and its constituents are mutually exclusive"
+            )
+    return errors
+
+
+def check_decomposition_coverage(problem, result) -> List[str]:
+    """A decomposed target's selected units must cover the target's requirement.
+
+    Decomposition is an *organisation* of the same target, so it does not relax
+    the coverage requirement: the union of a decomposed plan's footprints has to
+    meet the same constraint the whole-region plan meets. The check reuses the
+    same ``coverage_failures`` the validator runs, restricted to targets the
+    decision declared decomposed -- it is a projection, not a second rule.
+    """
+
+    errors: List[str] = []
+    decomposed = dict(getattr(result, "selected_decompositions", {}) or {})
+    active = sorted(
+        target_id
+        for target_id, mode in decomposed.items()
+        if str(mode) != "whole"
+    )
+    if not active:
+        return errors
+    by_id = nodes_by_id(problem)
+    selected = [
+        by_id[unit_id] for unit_id in result.selected_unit_ids if unit_id in by_id
+    ]
+    for target_id in active:
+        constraints = [
+            item
+            for item in problem.coverage_constraints
+            if str(item.get("target_id", "")) == target_id
+        ]
+        if not constraints:
+            continue
+        applicable = [node for node in selected if node.target_id == target_id]
+        _statuses, failures = coverage_failures(constraints, applicable)
+        for failure in failures:
+            errors.append(f"decomposed target {target_id}: {failure}")
+    return errors
+
+
+def instantiate_geometry(problem, result, region_masks=None, *, rebuild=None):
+    """Rebuild every decided geometry, or raise with the generator's own reason.
+
+    This is the explicit-failure path required of a parametric decision: a
+    geometry record that cannot be instantiated must *not* fall back to default
+    parameters. The caller supplies either a ``rebuild`` callable (reference ->
+    plan) or nothing, in which case the record's own presence is all that is
+    checked. A missing record for a decomposed or merged target is an error too,
+    because the decision then claims geometry it never declared.
+    """
+
+    references = dict(getattr(result, "generated_geometry_reference", {}) or {})
+    decomposed = dict(getattr(result, "selected_decompositions", {}) or {})
+    merged = [
+        set(str(target_id) for target_id in group)
+        for group in list(getattr(result, "merged_target_groups", []) or [])
+    ]
+    declared = {str(target_id) for target_id in references}
+    required = {
+        target_id
+        for target_id, mode in decomposed.items()
+        if str(mode) != "whole"
+    }
+    for group in merged:
+        required |= group
+    missing = sorted(required - declared)
+    if missing:
+        raise ValueError(
+            f"decision declares decomposed/merged geometry for {missing} but carries no "
+            "generated_geometry_reference for them; the geometry cannot be rebuilt"
+        )
+    if rebuild is None:
+        return {}
+    rebuilt = {}
+    for target_id, reference in sorted(references.items()):
+        mask = None
+        if region_masks is not None:
+            mask = region_masks.get(target_id)
+        built = rebuild(reference, mask)
+        if built is None:
+            raise ValueError(
+                f"geometry for target {target_id} could not be rebuilt from its record"
+            )
+        rebuilt[target_id] = built
+    return rebuilt
+
+
 def constraint_failures(problem, result) -> List[str]:
     """All discrete-structure failures, in a stable order."""
 
@@ -497,6 +646,8 @@ def constraint_failures(problem, result) -> List[str]:
         + check_direction_variants(problem, result)
         + check_geometry_validity(problem, result)
         + check_execution_order(problem, result)
+        + check_merge_exclusivity(problem, result)
+        + check_decomposition_coverage(problem, result)
     )
 
 

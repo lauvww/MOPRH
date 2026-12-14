@@ -2,7 +2,7 @@
   "source_commit": "00c1387",
   "source_run": "64-series/64B-SinkFullChainValTest/runs/20260920-223958",
   "settings_source": "source_config.yaml",
-  "note": "Full top-level geometry from PRISM _mask_geometry (representation layer: candidate pool + declared carrier). Instance-level ndarray fields removed, floats rounded to 6 decimals. Regenerated 2026-12-09 after the representation/decision split: the fixtures now pin the POOL and the DECLARED CARRIER, not a cost-selected winner, and cross-target swept credit no longer exists.",
+  "note": "Full top-level geometry from MORPH _mask_geometry (representation layer: candidate pool + declared carrier). Instance-level ndarray fields removed, floats rounded to 6 decimals. Regenerated 2026-12-09 after the representation/decision split: the fixtures now pin the POOL and the DECLARED CARRIER, not a cost-selected winner, and cross-target swept credit no longer exists.",
   "picks": [
     {
       "mask_rel": "test/191-20260825.png",
@@ -80,7 +80,7 @@
   "history": [
     {
       "date": "2026-12-09",
-      "reason": "representation/decision split: selection, cost model and cross-target swept credit moved out of PRISM.utils",
+      "reason": "representation/decision split: selection, cost model and cross-target swept credit moved out of MORPH.utils",
       "instances_before": {
         "test/191-20260825.png": 0,
         "test/354-Generate-20260902.png": 2,

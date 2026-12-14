@@ -1,7 +1,7 @@
 """Cleaning task representation and joint routing (dual-paper pipeline).
 
 The package is imported as ``cleaning``. Importing it under any other name
-(for example ``PRISM.cleaning``) would create a second copy of every class,
+(for example ``MORPH.cleaning``) would create a second copy of every class,
 so ``isinstance`` checks across the two names would silently fail. The guard
 below turns that latent bug into an immediate, explicit error.
 """
@@ -12,7 +12,7 @@ import sys
 
 # The canonical module name of this package. ``__name__`` is exactly this for
 # ``import cleaning``; anything else means the package was reached through a
-# different sys.path entry (``PRISM.cleaning``, an installed copy, ...).
+# different sys.path entry (``MORPH.cleaning``, an installed copy, ...).
 _CANONICAL = "cleaning"
 
 if __name__ != _CANONICAL:  # pragma: no cover - exercised by an explicit test

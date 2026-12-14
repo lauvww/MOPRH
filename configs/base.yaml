@@ -6,7 +6,7 @@
 
 dataset:
   # The final exported masks the pipeline plans over (read-only input copy).
-  path: /070054/PRISM/data/mask_64B
+  path: data/mask_64B
   splits: [val, test]
   source:
     run: 64B-SinkFullChainValTest/20260920-223958
